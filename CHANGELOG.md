@@ -4,7 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-11-27
+## [0.2.0] - 2026-12-04
 ### Breaking
 
 - Port to Carve 0.2: requires `@markup-carve/carve` 0.2 (#28). Markdown comes from `toMarkdown` of `@markup-carve/carve/export`, import from `importDocument` of `@markup-carve/carve/import`.

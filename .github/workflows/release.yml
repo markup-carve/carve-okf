@@ -281,6 +281,11 @@ jobs:
             echo "::error::this run is on tag $RELEASE_TAG, which is not on the remote."
             exit 1
           fi
+          # The draft targets main. The release PR must merge before dispatch;
+          # a commit that exists only on its branch must never become the tag.
+          git fetch origin main
+          [ "$(git rev-parse origin/main)" = "$GITHUB_SHA" ] \
+            || { echo "::error::main moved since the release checks; re-run the workflow"; exit 1; }
           # Re-checked under the approval: a tag can appear while a run waits.
           git tag "$RELEASE_TAG" "$GITHUB_SHA"
           git push origin "refs/tags/$RELEASE_TAG"
