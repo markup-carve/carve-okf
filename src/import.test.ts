@@ -63,9 +63,7 @@ describe('importBundle', () => {
 });
 
 describe('importBundle Markdown migration', () => {
-  // The 0.2 Markdown importer keeps raw HTML of Markdown, an HTML comment included, as a raw node
-  // (carve-js docs/import.md), where 0.1 turned the comment into a Carve comment.
-  it('turns a GitHub alert into an admonition and keeps an HTML comment as raw HTML', () => {
+  it('turns a GitHub alert into an admonition and an HTML comment into a Carve comment', () => {
     writeFileSync(
       join(okfDir, 'notes.md'),
       '---\ntype: guide\n---\n\n> [!NOTE]\n> Check the keys.\n\n<!-- draft -->\n\nDone.\n',
@@ -73,6 +71,6 @@ describe('importBundle Markdown migration', () => {
     );
     importBundle(okfDir, outDir);
     const out = readFileSync(join(outDir, 'notes.crv'), 'utf8');
-    expect(out).toBe('---\ntype: guide\n---\n\n::: note\nCheck the keys.\n:::\n\n```=html\n<!-- draft -->\n```\n\nDone.\n');
+    expect(out).toBe('---\ntype: guide\n---\n\n::: note\nCheck the keys.\n:::\n%% draft\n\nDone.\n');
   });
 });
