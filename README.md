@@ -24,7 +24,3 @@ The bundle contains Markdown concept files with YAML front matter, `index.md`, a
 
 - [Carve documentation](https://markup-carve.github.io/carve/)
 - [CLI, library, and portability reference](docs/reference.md)
-
-## License
-
-[MIT](LICENSE)
