@@ -8,11 +8,11 @@ All notable changes to this project are documented here.
 
 ### Fixes
 
-- Checked OKF import and export against the Carve 0.2.1 release cut and its typed public API.
+- OKF import and export work with the published Carve 0.2.1 engine and its typed public API (#39).
 
 ### Improvements
 
-- Resolve the Carve 0.2.1 engine cut during release verification.
+- Require the published Carve 0.2.1 package instead of the release cut (#39).
 
 
 ## [0.2.0] - 2026-12-04
