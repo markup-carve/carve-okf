@@ -8,6 +8,7 @@ All notable changes to this project are documented here.
 
 ### Fixes
 
+- Require smol-toml 1.9.1 or later, so TOML front matter parses in linear time (GHSA-r4xh-jqrq-34v2) (#41).
 - OKF import and export work with the published Carve 0.2.1 engine and its typed public API (#39).
 
 ### Improvements
