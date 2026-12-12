@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-12
+
+### Fixes
+
+- Checked OKF import and export against the Carve 0.2.1 release cut and its typed public API.
+
+### Improvements
+
+- Resolve the Carve 0.2.1 engine cut during release verification.
+
+
 ## [0.2.0] - 2026-12-04
 ### Breaking
 
