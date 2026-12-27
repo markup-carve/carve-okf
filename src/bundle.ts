@@ -12,6 +12,7 @@ import { copyTreeAssets, createAssetRegistry } from './assets.js';
 import { gitLog } from './log.js';
 import { listCrvFiles } from './files.js';
 import { RESERVED_FILES } from './import.js';
+import { updateManifest } from './manifest.js';
 import { buildHeadingIndex, markdownAnchors, treeHeadingIds } from './headings.js';
 import { findDiagramFences, type DiagramFence } from './diagrams.js';
 import type { OkfProfileMode, PortabilityViolation } from './profile.js';
@@ -47,6 +48,8 @@ export interface ExportReport {
   concepts: ConceptReport[];
   /** True when `log.md` is a generated stub (no git history for the input dir). */
   logIsStub: boolean;
+  /** Bundle paths of files an earlier export wrote and this one removed. */
+  removed: string[];
 }
 
 const OKF_PASSTHROUGH_KEYS = ['lang', 'author'];
@@ -81,7 +84,8 @@ interface Parsed {
 /**
  * Export a directory tree of `.crv` files into an OKF bundle at `outDir`. Includes are expanded from
  * files below `inDir`. Throws before it writes a file when front matter cannot be read, or when a
- * source would be written as the generated `index.md` or `log.md`.
+ * source would be written as the generated `index.md` or `log.md`. Removes a file that an earlier
+ * export wrote and this one does not.
  */
 export function exportBundle(inDir: string, outDir: string, opts: ExportOptions = {}): ExportReport {
   const defaultType = opts.defaultType ?? 'document';
@@ -152,7 +156,9 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
 
   writeIndex(outDir, concepts);
   const logIsStub = writeLog(outDir, inDir, concepts.length);
-  return { concepts, logIsStub };
+  const written = ['index.md', 'log.md', ...concepts.flatMap((c) => [`${c.slug}.md`, ...c.assetsCopied])];
+  const removed = updateManifest(inDir, outDir, written, assetRegistry.bySource.keys());
+  return { concepts, logIsStub, removed };
 }
 
 function writeIndex(outDir: string, concepts: ConceptReport[]): void {

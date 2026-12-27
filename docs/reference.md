@@ -44,6 +44,20 @@ output, preserving subdirectory structure, alongside a generated `index.md` and
 `log.md`. The export stops before it writes a file when front matter cannot be read, or
 when the input root holds an `index.crv` or `log.crv`, which those two would overwrite.
 
+A second export into the same output directory removes what the first one wrote and
+the input no longer gives, such as the Markdown of a deleted document or an image
+no document shows any more. The report names each removed file. For this the export
+lists its files, with a hash of each, in `.carve-okf.json` in the output directory;
+keep it with the bundle. These files stay:
+
+- a file that is not listed, or that changed since the export wrote it
+- a symbolic link and everything behind one
+- all files when `.carve-okf.json` is missing or damaged, as in a bundle of an older
+  version, or when the output directory is the input directory or contains it
+
+Empty directories stay as well. Give each input directory its own output directory,
+since an export removes the files of the one before.
+
 `import` copies the bundle images a document shows to the same path in the output
 and writes their destinations relative to the document. A local image the bundle
 does not hold is reported. `validate` reads links, images and reference

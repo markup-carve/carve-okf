@@ -1,0 +1,135 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { exportBundle } from './bundle.js';
+import { importBundle } from './import.js';
+import { MANIFEST_FILE } from './manifest.js';
+
+const bases: string[] = [];
+
+afterEach(() => {
+  for (const base of bases.splice(0)) rmSync(base, { recursive: true, force: true });
+});
+
+function bundle(files: Record<string, string>) {
+  const base = mkdtempSync(join(tmpdir(), 'carve-okf-manifest-'));
+  bases.push(base);
+  const path = (name: string): string => join(base, name);
+  const write = (name: string, content: string): void => {
+    mkdirSync(dirname(path(name)), { recursive: true });
+    writeFileSync(path(name), content);
+  };
+  for (const [name, content] of Object.entries(files)) write(name, content);
+  return {
+    path,
+    write,
+    remove: (...names: string[]) => names.forEach((name) => rmSync(path(name))),
+    exists: (name: string) => existsSync(path(name)),
+    run: (input = 'in', output = 'out') => exportBundle(path(input), path(output)).removed,
+    manifest: path(`out/${MANIFEST_FILE}`),
+  };
+}
+
+const FILES = { 'in/a.crv': 'A\n', 'in/sub/b.crv': 'B ![p](p.png)\n', 'in/sub/p.png': 'pic' };
+
+describe('a second export into the same directory', () => {
+  it('removes the files of a deleted document', () => {
+    const { run, remove, path, exists } = bundle(FILES);
+    expect(run()).toEqual([]);
+    remove('in/sub/b.crv');
+    expect(run()).toEqual(['assets/p.png', 'sub/b.md']);
+    expect(exists('out/assets/p.png')).toBe(false);
+    expect(importBundle(path('out'), path('back')).concepts.map((c) => c.file)).toEqual(['a.md']);
+    expect(run()).toEqual([]);
+  });
+
+  it('keeps a file it did not write and one that changed since', () => {
+    const { run, remove, write, exists } = bundle(FILES);
+    run();
+    write('out/own.md', '---\ntype: note\n---\nmine\n');
+    write('out/sub/b.md', 'edited\n');
+    remove('in/sub/b.crv');
+    expect(run()).toEqual(['assets/p.png']);
+    expect(exists('out/own.md') && exists('out/sub/b.md')).toBe(true);
+  });
+
+  it.each([
+    ['missing', () => undefined],
+    ['cut off', (text: string) => text.slice(0, -10)],
+    ['of another version', (text: string) => text.replace('"version": 1', '"version": 2')],
+    ['holding a value that is no hash', (text: string) => text.replace(/"a\.md": "\w+"/, '"a.md": 1')],
+    ['naming a file outside the bundle', (text: string) => text.replace('"a.md"', '"../a.md"')],
+  ])('removes nothing when the manifest is %s', (_, damage) => {
+    const { run, remove, manifest, exists } = bundle(FILES);
+    run();
+    const damaged = damage(readFileSync(manifest, 'utf8'));
+    if (damaged === undefined) rmSync(manifest);
+    else writeFileSync(manifest, damaged);
+    remove('in/sub/b.crv');
+    expect(run()).toEqual([]);
+    expect(exists('out/sub/b.md')).toBe(true);
+  });
+
+  it('never removes a file outside the bundle', () => {
+    const { run, remove, manifest, path, write, exists } = bundle(FILES);
+    run();
+    const text = readFileSync(manifest, 'utf8');
+    write('p.png', 'pic');
+    remove('in/sub/b.crv');
+    for (const name of ['../p.png', 'sub/../../p.png', path('p.png')]) {
+      writeFileSync(manifest, text.replace('"assets/p.png"', JSON.stringify(name)));
+      expect(run()).toEqual([]);
+    }
+    expect(exists('p.png')).toBe(true);
+  });
+
+  it('does not follow a symbolic link', () => {
+    const { run, remove, path, manifest, exists } = bundle(FILES);
+    run();
+    renameSync(path('out/sub'), path('elsewhere'));
+    symlinkSync(path('elsewhere'), path('out/sub'));
+    renameSync(path('out/assets/p.png'), path('real.png'));
+    symlinkSync(path('real.png'), path('out/assets/p.png'));
+    renameSync(manifest, path('list.json'));
+    symlinkSync(path('list.json'), manifest);
+    const list = readFileSync(path('list.json'), 'utf8');
+    remove('in/sub/b.crv');
+    expect(run()).toEqual([]);
+    expect(readFileSync(path('list.json'), 'utf8')).toBe(list);
+    rmSync(manifest);
+    writeFileSync(manifest, list);
+    expect(run()).toEqual([]);
+    expect(exists('elsewhere/b.md') && exists('real.png') && exists('out/assets/p.png')).toBe(true);
+  });
+
+  it('works in an output directory that is itself a link', () => {
+    const { run, remove, path } = bundle(FILES);
+    mkdirSync(path('real'));
+    symlinkSync(path('real'), path('out'));
+    run();
+    remove('in/sub/b.crv');
+    expect(run()).toEqual(['assets/p.png', 'sub/b.md']);
+  });
+
+  it('removes nothing when the output directory holds the input', () => {
+    const { run, remove, exists } = bundle(FILES);
+    for (const out of ['in', '.']) {
+      run('in', out);
+      expect(exists(join(out, MANIFEST_FILE))).toBe(false);
+    }
+    remove('in/sub/b.crv');
+    expect([run('in', 'in'), run('in', '.')]).toEqual([[], []]);
+    expect(exists('in/sub/b.md') && exists('sub/b.md')).toBe(true);
+  });
+
+  it('keeps an image in the bundle that a document shows', () => {
+    const { run, write, exists } = bundle({ 'in/a.crv': '![p](p.png)\n', 'in/p.png': 'pic' });
+    run();
+    write('in/a.crv', '![p](../out/assets/p.png)\n');
+    expect(run()).toEqual([]);
+    write('in/a.crv', 'x\n');
+    expect(run()).toEqual([]);
+    expect(exists('out/assets/p.png')).toBe(true);
+  });
+});
