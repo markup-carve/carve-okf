@@ -1,9 +1,9 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import yaml from 'js-yaml';
-import { parse, type Diagnostic, type DocumentNode } from '@markup-carve/carve';
+import type { Diagnostic, DocumentNode } from '@markup-carve/carve';
 import { toMarkdown } from '@markup-carve/carve/export';
-import { splitFrontMatter, type FrontMatterFormat } from './frontmatter.js';
+import { inFile, parseCarve, type FrontMatterFormat } from './frontmatter.js';
 import { prepareTree } from './render.js';
 import { rewriteTreeLinks } from './links.js';
 import { encodePath } from './destinations.js';
@@ -74,19 +74,21 @@ interface Parsed {
   violations: PortabilityViolation[];
 }
 
-/** Export a directory tree of `.crv` files into an OKF bundle at `outDir`. */
+/**
+ * Export a directory tree of `.crv` files into an OKF bundle at `outDir`. Throws before it writes
+ * a file when front matter cannot be read.
+ */
 export function exportBundle(inDir: string, outDir: string, opts: ExportOptions = {}): ExportReport {
   const defaultType = opts.defaultType ?? 'document';
   const withAssets = opts.assets ?? true;
-  mkdirSync(outDir, { recursive: true });
 
   // Pass 1: parse every file and index slugs + heading anchors bundle-wide.
   const files = listCrvFiles(inDir);
   const parsed: Parsed[] = files.map((file) => {
     const slug = file.slice(0, -'.crv'.length);
     const src = readFileSync(join(inDir, file), 'utf8');
-    const { meta, format, body } = splitFrontMatter(src);
-    return { file, slug, dir: posix.dirname(file) === '.' ? '' : posix.dirname(file), meta, format, ...prepareTree(parse(body), opts) };
+    const { meta, format, tree } = inFile(file, () => parseCarve(src));
+    return { file, slug, dir: posix.dirname(file) === '.' ? '' : posix.dirname(file), meta, format, ...prepareTree(tree, opts) };
   });
   const crvToSlug = new Map(parsed.map((p) => [p.file, p.slug]));
   const headingIndex = buildHeadingIndex(parsed.map((p) => ({ slug: p.slug, ids: treeHeadingIds(p.tree) })));
@@ -98,6 +100,8 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
     return known.get(id.normalize('NFC'));
   };
   const assetRegistry = createAssetRegistry();
+
+  mkdirSync(outDir, { recursive: true });
 
   // Pass 2: render, rewrite links, copy assets, write output preserving structure.
   const concepts: ConceptReport[] = [];

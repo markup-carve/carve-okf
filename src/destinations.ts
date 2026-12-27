@@ -100,9 +100,16 @@ export function replaceOutsideCode(markdown: string, re: RegExp, replacer: (...a
   return out + markdown.slice(written);
 }
 
+/** A Markdown body whose first line is a thematic break, not the front matter the importer would read from it. */
+export function asBody(markdown: string): string {
+  return markdown.startsWith('---') ? `\n${markdown}` : markdown;
+}
+
 function literalRanges(markdown: string): { start: number; end: number }[] {
-  const constructs = importDocument(markdown, { from: 'gfm', constructs: true }).constructs ?? [];
-  const bytes = Buffer.from(markdown, 'utf8');
+  const body = asBody(markdown);
+  const shift = body.length - markdown.length;
+  const constructs = importDocument(body, { from: 'gfm', constructs: true }).constructs ?? [];
+  const bytes = Buffer.from(body, 'utf8');
   let byte = 0;
   let index = 0;
   const indexOf = (target: number): number => {
@@ -112,5 +119,5 @@ function literalRanges(markdown: string): { start: number; end: number }[] {
   };
   return constructs
     .filter((c) => LITERAL_CONSTRUCTS.has(c.construct))
-    .map(({ range }) => ({ start: indexOf(range.startOffset), end: indexOf(range.endOffset) }));
+    .map(({ range }) => ({ start: indexOf(range.startOffset) - shift, end: indexOf(range.endOffset) - shift }));
 }
