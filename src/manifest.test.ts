@@ -287,6 +287,26 @@ describe('exports of two inputs into the same directory', () => {
     expect(run('in')).toEqual(['sub/b.md']);
   });
 
+  it('keeps an image that a link listed for the other input leads to', () => {
+    const { run, write, path, exists } = bundle({ 'in/a.crv': '![p](alias.png)\n', 'in/alias.png': 'pic', 'other/c.crv': '![p](base.png)\n', 'other/base.png': 'pic' });
+    write('out/assets/base.png', 'pic');
+    symlinkSync('base.png', path('out/assets/alias.png'));
+    run('in');
+    run('other');
+    write('other/c.crv', 'C\n');
+    expect(run('other')).toEqual([]);
+    expect(exists('out/assets/alias.png')).toBe(true);
+  });
+
+  it('removes an image although a directory took the place of a document of the other input', () => {
+    const { run, remove, write } = bundle(TWO);
+    run('in');
+    run('other');
+    remove('out/c.md', 'in/sub/b.crv');
+    write('out/c.md/x.txt', 'x');
+    expect(run('in')).toEqual(['assets/p.png', 'sub/b.md']);
+  });
+
   it('knows the last writer of a file with two names, as where case is ignored', () => {
     const { run, remove, path } = bundle({ ...TWO, 'in/note.crv': 'N\n', 'other/note2.crv': 'M\n' });
     run('in');

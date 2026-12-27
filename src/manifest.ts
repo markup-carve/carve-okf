@@ -110,11 +110,13 @@ export function updateManifest(inDir: string, outDir: string, written: string[],
   const key = toPosix(relative(root, input));
   const listed = [...(inputs.get(key) ?? [])];
   inputs.delete(key);
+  const writtenPaths = new Set(written);
   const own = new Set(written.map((file) => identity(join(root, file))));
   for (const other of inputs.values()) {
     for (const file of other.keys()) {
       const id = identity(join(root, file));
-      if (id !== undefined && (own.has(id) || used.has(id))) other.delete(file);
+      // A link stays listed, since it still leads to the file.
+      if (writtenPaths.has(file) || (id !== undefined && isPlainFile(join(root, file)) && (own.has(id) || used.has(id)))) other.delete(file);
     }
   }
 
@@ -130,7 +132,7 @@ export function updateManifest(inDir: string, outDir: string, written: string[],
     const id = identity(path);
     if (current.has(id) || used.has(id) || contentHash(path) !== hash) continue;
     if (!isDocument(file)) {
-      if (!isRead) readings = documentReadings(root, [...written, ...others.filter((file) => attempt(() => lstatSync(join(root, file))) !== undefined)]);
+      if (!isRead) readings = documentReadings(root, [...written, ...others.filter((file) => attempt(() => statSync(join(root, file)).isFile()))]);
       isRead = true;
       if (!readings || readings.some((text) => names(text, basename(file)))) {
         files.set(file, hash);
