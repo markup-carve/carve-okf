@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, onTestFinished } from 'vitest';
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -91,15 +91,20 @@ describe('exportBundle with Carve format-token front matter', () => {
 describe('sources the generated files would overwrite', () => {
   function inputWith(name: string): { src: string; out: string } {
     const base = mkdtempSync(join(tmpdir(), 'carve-okf-reserved-'));
+    onTestFinished(() => rmSync(base, { recursive: true, force: true }));
     mkdirSync(join(base, 'in', 'sub'), { recursive: true });
     writeFileSync(join(base, 'in', 'a.crv'), 'x\n');
     writeFileSync(join(base, 'in', name), '= Saved\n');
     return { src: join(base, 'in'), out: join(base, 'out') };
   }
 
-  it.each(['index', 'log'])('refuses %s.crv before it writes a file', (name) => {
+  it.each([
+    ['index', 'index'],
+    ['log', 'log'],
+    ['Index', 'index'],
+  ])('refuses %s.crv before it writes a file', (name, reserved) => {
     const { src, out } = inputWith(`${name}.crv`);
-    expect(() => exportBundle(src, out)).toThrow(`${name}.crv: the export generates ${name}.md itself; rename the source file`);
+    expect(() => exportBundle(src, out)).toThrow(`${name}.crv: the export generates ${reserved}.md itself; rename the source file`);
     expect(existsSync(out)).toBe(false);
   });
 

@@ -87,10 +87,10 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
   // Pass 1: parse every file and index slugs + heading anchors bundle-wide.
   const files = listCrvFiles(inDir);
   for (const file of files) {
-    const target = file.replace(/\.crv$/, '.md');
+    // Lowercase, since some file systems take Index.md and index.md for one file.
+    const target = file.replace(/\.crv$/, '.md').toLowerCase();
     if (RESERVED_FILES.has(target)) throw new Error(`${file}: the export generates ${target} itself; rename the source file`);
   }
-  mkdirSync(outDir, { recursive: true });
   const parsed: Parsed[] = files.map((file) => {
     const slug = file.slice(0, -'.crv'.length);
     const src = readFileSync(join(inDir, file), 'utf8');
