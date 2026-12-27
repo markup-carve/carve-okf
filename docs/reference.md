@@ -70,6 +70,19 @@ directory. A file that two of them write belongs to the one exported last, and
 path relative to the output directory, so after you rename or move one of them alone,
 the files of its old path stay until you delete them.
 
+While an export updates its list, it holds the lock `.carve-okf.json.lock` in the output
+directory. Another export waits up to 10 seconds for it, then stops with status 1 and names
+the file. When that export stops, the files it wrote stay, but nothing is removed and the
+list is not updated. What to do with the lock:
+
+- If an export into this directory is still running, also on another machine or in another
+  container, leave the file alone and run your export again later.
+- If none is running, an export that was killed left the file. Delete it, and any file whose
+  name starts with `.carve-okf.json.lock.`, then run your export again.
+
+The next export removes the lock of a killed one itself when both ran on the same machine
+and in the same container, and otherwise once the lock is an hour old.
+
 `import` copies the bundle images a document shows to the same path in the output
 and writes their destinations relative to the document. A local image the bundle
 does not hold is reported. `validate` reads links, images and reference
