@@ -57,17 +57,17 @@ function documentReadings(root: string, written: string[]): string[] | undefined
     const files = new Set([...listMdFiles(root), ...written.filter(isDocument)]);
     // The log quotes commit messages, which can name any file.
     const text = [...files].filter((file) => !RESERVED_FILES.has(file)).map((file) => readFileSync(join(root, file), 'utf8')).join('\n');
-    const unescaped = [text, text.replace(/\\([!-/:-@[-`{-~])/g, '$1')];
+    const unescaped = [text, text.replace(/\\([ -/:-@[-`{-~])/g, '$1')];
     const source = [...unescaped, ...unescaped.map((reading) => reading.replace(/&amp;/g, '&'))];
     const decode = (escapes: string): string => attempt(() => decodeURIComponent(escapes)) ?? escapes;
     return [...new Set([...source, ...source.map((reading) => reading.replace(/(?:%[0-9a-f]{2})+/gi, decode))])];
   });
 }
 
-/** Whether `text` holds `name` other than as the end of a longer file name. */
+/** Whether `text` holds `name` other than as the end of a longer file name or within an escape. */
 function names(text: string, name: string): boolean {
   for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
-    if (!/[\p{L}\p{N}_.-]$/u.test(text.slice(Math.max(0, at - 2), at))) return true;
+    if (!/[\p{L}\p{N}_.%-]$/u.test(text.slice(Math.max(0, at - 2), at))) return true;
   }
   return false;
 }

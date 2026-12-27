@@ -135,7 +135,7 @@ describe('a second export into the same directory', () => {
     expect(run()).toEqual(['assets/p.png']);
   });
 
-  it.each(['p q.png', './p%20q.png', '/assets/%70 q.png'])('keeps an image that raw HTML shows as %s', (href) => {
+  it.each(['p q.png', './p%20q.png', '/assets/%70 q.png', '/assets/p\\ q.png'])('keeps an image that raw HTML shows as %s', (href) => {
     const { run, write, path } = bundle({ 'in/assets/a.crv': '![p](p%20q.png)\n', 'in/assets/p q.png': 'pic' });
     run();
     write('in/assets/a.crv', '```{=html}\n<img src="' + href + '">\n```\n');
@@ -148,13 +148,13 @@ describe('a second export into the same directory', () => {
     expect(exportBundle(path('in'), path('out'), { assets: false }).removed).toEqual([]);
   });
 
-  it('removes an image whose name only ends the name of another one', () => {
-    const { run, write, remove } = bundle({ 'in/a.crv': '![p](p.png)\n', 'in/p.png': 'pic' });
+  it.each([['p.png', 'map.png'], ['20th.png', 'foo th.png']])('removes the image %s although a document shows %s', (name, other) => {
+    const { run, write, remove } = bundle({ 'in/a.crv': `![p](${name})\n`, [`in/${name}`]: 'pic' });
     run();
-    write('in/map.png', 'map');
-    write('in/a.crv', '![p](map.png)\n');
-    remove('in/p.png');
-    expect(run()).toEqual(['assets/p.png']);
+    write(`in/${other}`, 'other');
+    write('in/a.crv', `![p](${encodeURIComponent(other)})\n`);
+    remove(`in/${name}`);
+    expect(run()).toEqual([`assets/${name}`]);
   });
 
   it('keeps an image that a document written through a link shows', () => {
