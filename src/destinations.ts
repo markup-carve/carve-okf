@@ -37,11 +37,9 @@ export function destinationPath(href: string): string {
 /** Finds the file a destination names; a name that itself holds `#`, `?` or `%` is tried before the URL reading. */
 export function resolveDestination<T>(href: string, find: (path: string) => T | undefined): { found: T; suffix: string } | null {
   const { path, suffix } = splitDestination(href);
-  const readings = [
-    { path: href, suffix: '' },
-    { path: decode(path), suffix },
-    { path, suffix },
-  ];
+  const readings = [{ path: href, suffix: '' }];
+  if (path.includes('%')) readings.push({ path: decode(path), suffix });
+  if (suffix) readings.push({ path, suffix });
   for (const reading of readings) {
     const found = reading.path ? find(reading.path) : undefined;
     if (found !== undefined) return { found, suffix: reading.suffix };

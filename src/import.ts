@@ -1,9 +1,12 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import yaml from 'js-yaml';
+import { parse, writeWithDiagnostics } from '@markup-carve/carve';
 import { importDocument, type ImportDiagnostic } from '@markup-carve/carve/import';
 import { splitFrontMatter } from './frontmatter.js';
-import { rewriteLinksToCarve } from './links.js';
+import { patchDestinations, rewriteTreeLinksToCarve, type DestinationEdit } from './links.js';
+import { copyBundleAssets } from './assets.js';
+import { markdownAnchors } from './headings.js';
 import { listMdFiles } from './files.js';
 
 /** OKF-reserved bundle files that are generated, not authored. */
@@ -21,6 +24,10 @@ export interface ImportedConcept {
   diagnostics: ImportDiagnostic[];
   /** `.md` link targets not present in the bundle. */
   unresolvedLinks: string[];
+  /** Bundle images copied for this document, as output-relative paths. */
+  assetsCopied: string[];
+  /** Local images the bundle does not hold. */
+  assetsMissing: string[];
 }
 
 export interface ImportReport {
@@ -37,9 +44,10 @@ function carveFrontMatter(meta: Record<string, unknown>): string {
  * {@link exportBundle}), preserving the bundle's directory structure.
  *
  * Each concept's Markdown body is imported to Carve via the engine's own
- * Markdown importer (`importDocument` with `from: 'gfm'`), its front matter is re-emitted as a
- * Carve front-matter block, and `.md` links are rewritten to `.crv`. The
- * reserved `index.md` and `log.md` are skipped unless `includeReserved`.
+ * Markdown importer (`importDocument` with `from: 'gfm'`), its front matter is
+ * re-emitted as a Carve front-matter block, `.md` links are rewritten to `.crv`,
+ * and the bundle's images are copied. The reserved `index.md` and `log.md` are
+ * skipped unless `includeReserved`.
  */
 export function importBundle(okfDir: string, outDir: string, opts: ImportOptions = {}): ImportReport {
   mkdirSync(outDir, { recursive: true });
@@ -47,16 +55,30 @@ export function importBundle(okfDir: string, outDir: string, opts: ImportOptions
   const files = opts.includeReserved ? all : all.filter((f) => !RESERVED_FILES.has(f));
   const mdPaths = new Set(files);
 
-  const concepts: ImportedConcept[] = [];
-  for (const file of files) {
-    const slug = file.slice(0, -'.md'.length);
+  const parsed = files.map((file) => {
     const dir = posix.dirname(file) === '.' ? '' : posix.dirname(file);
     const src = readFileSync(join(okfDir, file), 'utf8');
     const { meta, body } = splitFrontMatter(src, 'markdown');
 
-    const imported = importDocument(body, { from: 'gfm' });
-    const linked = rewriteLinksToCarve(imported.source, mdPaths, dir);
-    const out = `${carveFrontMatter(meta)}${linked.markdown.trim()}\n`;
+    return { file, dir, meta, imported: importDocument(body, { from: 'gfm' }) };
+  });
+  const sources = new Map(parsed.map((p) => [p.file, p.imported.source]));
+  const idsByAnchor = new Map<string, Map<string, string>>();
+  const headingId = (file: string, anchor: string): string | undefined => {
+    const known = idsByAnchor.get(file) ?? new Map([...markdownAnchors(parse(sources.get(file)!))].map(([id, a]) => [a, id]));
+    idsByAnchor.set(file, known);
+    return known.get(anchor);
+  };
+
+  const concepts: ImportedConcept[] = [];
+  const placedAssets = new Set<string>();
+  for (const { file, dir, meta, imported } of parsed) {
+    const slug = file.slice(0, -'.md'.length);
+    const edits: DestinationEdit[] = [];
+    const unresolvedLinks = rewriteTreeLinksToCarve(imported.tree, mdPaths, dir, headingId, edits);
+    const assets = copyBundleAssets(imported.tree, okfDir, outDir, dir, placedAssets, edits);
+    const source = patchDestinations(imported.source, imported.tree, edits) ?? writeWithDiagnostics(imported.tree).source;
+    const out = `${carveFrontMatter(meta)}${source.trim()}\n`;
     const outPath = join(outDir, `${slug}.crv`);
     mkdirSync(dirname(outPath), { recursive: true });
     writeFileSync(outPath, out, 'utf8');
@@ -65,7 +87,9 @@ export function importBundle(okfDir: string, outDir: string, opts: ImportOptions
       file,
       slug,
       diagnostics: imported.diagnostics,
-      unresolvedLinks: linked.unresolved,
+      unresolvedLinks,
+      assetsCopied: assets.copied,
+      assetsMissing: assets.missing,
     });
   }
   return { concepts };

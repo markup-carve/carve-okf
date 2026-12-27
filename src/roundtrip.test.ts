@@ -1,0 +1,138 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { exportBundle } from './bundle.js';
+import { importBundle } from './import.js';
+import { rewriteLinksToCarve } from './links.js';
+import { validateBundle } from './validate.js';
+
+const bases: string[] = [];
+
+function writeTree(files: Record<string, string>): string {
+  const base = mkdtempSync(join(tmpdir(), 'carve-okf-roundtrip-'));
+  bases.push(base);
+  for (const [name, content] of Object.entries(files)) {
+    const path = join(base, 'okf', name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+  }
+  return base;
+}
+
+const concept = (body: string): string => `---\ntype: guide\n---\n\n${body}`;
+
+function imported(files: Record<string, string>) {
+  const base = writeTree(files);
+  const out = join(base, 'crv');
+  const report = importBundle(join(base, 'okf'), out);
+  const read = (name: string) => readFileSync(join(out, name), 'utf8').replace(/^---\n[\s\S]*?\n---\n\n/, '');
+  return { base, report, read };
+}
+
+function danglingIn(body: string, others: Record<string, string> = {}): string[] {
+  const files = { 'a.md': concept(body), 'index.md': '', 'log.md': '', ...others };
+  return validateBundle(join(writeTree(files), 'okf')).issues.map((i) => i.message);
+}
+
+afterEach(() => {
+  for (const base of bases.splice(0)) rmSync(base, { recursive: true, force: true });
+});
+
+describe('import links', () => {
+  it('leaves links inside code alone', () => {
+    const body = '`[B](/b.md)`\n\n```\n[B](/b.md)\n```\n';
+    expect(imported({ 'a.md': concept(body), 'b.md': concept('x\n') }).read('a.crv')).toBe(body);
+    expect(rewriteLinksToCarve('`[B](/b.md)` [B](/b.md)', new Set(['b.md'])).markdown).toBe('`[B](/b.md)` [B](b.crv)');
+  });
+
+  it('rewrites a reference definition and reports a missing one', () => {
+    const { read, report } = imported({
+      'a.md': concept('[one][r] [two][m]\n\n[r]: b.md\n[m]: gone.md\n'),
+      'b.md': concept('x\n'),
+    });
+    expect(read('a.crv')).toBe('[one][r] [two][m]\n\n[r]: b.crv\n\n[m]: gone.md\n');
+    expect(report.concepts[0].unresolvedLinks).toEqual(['gone.md']);
+  });
+
+  it('ignores an external .md URL', () => {
+    const { report } = imported({ 'a.md': concept('[x](https://example.org/a.md)\n') });
+    expect(report.concepts[0].unresolvedLinks).toEqual([]);
+  });
+
+  it('restores the links an export wrote', () => {
+    const base = writeTree({});
+    const src = join(base, 'src');
+    mkdirSync(join(src, 'sub'), { recursive: true });
+    const a = '---\ntype: guide\n---\n\n[one](sub/my%20b.crv#Two-Words) and [two](sub/my%20b.crv)\n';
+    writeFileSync(join(src, 'a.crv'), a);
+    writeFileSync(join(src, 'sub', 'my b.crv'), '---\ntype: guide\n---\n\n= Two Words\n');
+    exportBundle(src, join(base, 'out'));
+    expect(readFileSync(join(base, 'out', 'a.md'), 'utf8')).toContain('(/sub/my%20b.md#two-words)');
+    expect(validateBundle(join(base, 'out')).ok).toBe(true);
+    importBundle(join(base, 'out'), join(base, 'back'));
+    expect(readFileSync(join(base, 'back', 'a.crv'), 'utf8')).toBe(a);
+  });
+});
+
+describe('import images', () => {
+  it('copies bundle images and writes relative destinations', () => {
+    const { base, read, report } = imported({
+      'a.md': concept('![1](/assets/pic.png "T") ![2][p] [6][p]\n\n[p]: /assets/pic.png\n'),
+      'sub/b.md': concept('![3](/assets/pic.png) ![4](own.png#f) ![5](https://x.y/z.png)\n'),
+      'assets/pic.png': 'P',
+      'sub/own.png': 'O',
+    });
+    expect(read('a.crv')).toBe('![1](assets/pic.png "T") ![2][p] [6][p]\n\n[p]: assets/pic.png\n');
+    expect(read('sub/b.crv')).toBe('![3](../assets/pic.png) ![4](own.png#f) ![5](https://x.y/z.png)\n');
+    expect(readFileSync(join(base, 'crv', 'assets', 'pic.png'), 'utf8')).toBe('P');
+    expect(readFileSync(join(base, 'crv', 'sub', 'own.png'), 'utf8')).toBe('O');
+    expect(report.concepts.map((c) => c.assetsCopied)).toEqual([['assets/pic.png'], ['sub/own.png']]);
+  });
+
+  it('reports an image the bundle does not hold', () => {
+    const { base, report } = imported({ 'a.md': concept('![1](/assets/no.png) ![2](../secret.png)\n') });
+    expect(report.concepts[0].assetsMissing).toEqual(['/assets/no.png', '../secret.png']);
+    writeFileSync(join(base, 'secret.png'), 'S');
+    expect(importBundle(join(base, 'okf'), join(base, 'crv')).concepts[0].assetsMissing).toContain('../secret.png');
+  });
+});
+
+describe('validate links', () => {
+  it('accepts external URLs and code', () => {
+    expect(danglingIn('[site](https://example.org/a.md)\n\n`[x](fake.md)`\n\n    [x](fake.md)\n')).toEqual([]);
+  });
+
+  it('finds a missing target in a reference definition', () => {
+    expect(danglingIn('[missing][r]\n\n[r]: missing.md\n')).toEqual(['link target missing.md is not in the bundle']);
+  });
+
+  it.each([
+    ['[x](<no file.md>)', 'no%20file.md'],
+    ['[x](no\\(1\\).md)', 'no(1).md'],
+    ['[x](a((b)).md)', 'a((b)).md'],
+    ['[x](no&#46;md)', 'no.md'],
+    ['> [x](\n> /no.md#f)', 'no.md'],
+    ["![x](no.md 'T')", 'no.md'],
+  ])('finds the missing target of %j', (body, target) => {
+    expect(danglingIn(`${body}\n`)).toEqual([`link target ${target} is not in the bundle`]);
+  });
+
+  it('resolves encoded names', () => {
+    const others = { 'my b.md': concept('x\n'), 'c(1).md': concept('x\n') };
+    expect(danglingIn('[1](my%20b.md#x) [2](/c%281%29.md) [3](<my b.md>)\n', others)).toEqual([]);
+  });
+});
+
+describe('patchDestinations', () => {
+  it('gives the same source as writing the changed tree', () => {
+    const body = '[a](/b.md "x \\"y\\"") ![p](/p.png) [c](/b.md#z)\n\n| t |\n| --- |\n| [a](/b.md) |\n\n[^1]: [a](/b.md)\n\nx[^1]\n';
+    const files = { 'b.md': concept('x\n'), 'p.png': 'P' };
+    const plain = imported({ ...files, 'a.md': concept(body) }).read('a.crv');
+    // The same destination in code makes the text ambiguous, so the tree is written.
+    const written = imported({ ...files, 'a.md': concept(`${body}\n\`[a](/b.md)\`\n`) }).read('a.crv');
+    expect(plain).toContain('[a](b.crv "x \\"y\\"") ![p](p.png) [c](b.crv#z)');
+    expect(written).toContain('`[a](/b.md)`');
+    expect(written.replace('\n`[a](/b.md)`\n', '')).toBe(plain);
+  });
+});
