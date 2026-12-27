@@ -150,6 +150,12 @@ describe('includes', () => {
     expect(exported(files, { strict: true }).read('a.md').match(/\[doc\]/g)).toHaveLength(1);
   });
 
+  it('keeps the caption of an include whose selected lines do not exist', () => {
+    const { read, report } = exported({ 'a.crv': '{{ b.crv @code @lines:10-11 }}\n^ hello\n', 'b.crv': 'x\n' });
+    expect(read('a.md')).toContain('hello');
+    expect(report.concepts[0].losses.map((l) => l.code)).toContain('include-unresolved');
+  });
+
   it('leaves out definitions that the selected part of a file does not use', () => {
     const { read, report } = exported({
       'a.crv': '{{ sub/part.crv#A }}\n',

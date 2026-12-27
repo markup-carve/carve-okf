@@ -35,7 +35,8 @@ function rebase(href: string, prefix: string): string {
 const DEFINITIONS = new Set(['footnote', 'link_reference_definition']);
 const REFERENCES = new Set(['footnote_ref', 'link', 'image']);
 
-const isExpanded = (node: Tree): boolean => node.type === 'include' && typeof node.file === 'string';
+// A file whose selected part does not exist is named, but without content.
+const isExpanded = (node: Tree): boolean => node.type === 'include' && typeof node.file === 'string' && Array.isArray(node.children);
 
 const optionOf = (node: Tree, name: string): unknown => (node.options as Record<string, unknown> | undefined)?.[name];
 
@@ -126,15 +127,16 @@ export function mergeIncludes(tree: DocumentNode, dir: string): void {
       const definition = REFERENCES.has(node.type) ? definitionOf(scopedKey(node), source) : undefined;
       if (!definition) continue;
       const note = holders.get(node);
-      if (note && partial.has(note)) uses.set(note, [...(uses.get(note) ?? []), definition]);
-      else pending.push(definition);
+      if (!note || !partial.has(note)) pending.push(definition);
+      else if (uses.has(note)) uses.get(note)!.push(definition);
+      else uses.set(note, [definition]);
     }
   }
   const used = new Set<Tree>();
   for (let next = pending.pop(); next; next = pending.pop()) {
     if (used.has(next)) continue;
     used.add(next);
-    pending.push(...(uses.get(next) ?? []));
+    for (const definition of uses.get(next) ?? []) pending.push(definition);
   }
   const isKept = (definition: Tree): boolean => !partial.has(definition) || used.has(definition);
 
