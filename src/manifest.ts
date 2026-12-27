@@ -4,10 +4,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { listMdFiles, toPosix } from './files.js';
 import { RESERVED_FILES } from './import.js';
 
-/** Lists the files an export wrote, each with a hash of its content, in the root of the bundle. */
+/** Lists the files the exports of each input wrote, with a hash of their content, in the root of the bundle. */
 export const MANIFEST_FILE = '.carve-okf.json';
 
-const VERSION = 1;
+const VERSION = 2;
 
 /** The result of `read`; undefined where the file system refuses. */
 function attempt<T>(read: () => T): T | undefined {
@@ -38,13 +38,23 @@ function identity(path: string): string | undefined {
 /** Whether `path` is a file, not a link to one. */
 const isPlainFile = (path: string): boolean => attempt(() => lstatSync(path).isFile()) ?? false;
 
-/** A manifest that is missing or damaged in any place lists nothing, so nothing is removed. */
-function readManifest(outDir: string): [string, string][] {
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/**
+ * The listed files by input. A manifest that is missing or damaged in any place lists nothing, and
+ * neither does one of version 1, which does not tell the inputs apart, so nothing is removed.
+ */
+function readManifest(outDir: string): Map<string, Map<string, string>> {
   const path = join(outDir, MANIFEST_FILE);
-  const stored = isPlainFile(path) ? attempt(() => JSON.parse(readFileSync(path, 'utf8')) as { version?: unknown; files?: unknown } | null) : null;
-  if (stored?.version !== VERSION || typeof stored.files !== 'object' || stored.files === null) return [];
-  const files = Object.entries(stored.files);
-  return files.every(([file, hash]) => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && pathBelow(outDir, resolve(outDir, file)) === file) ? files : [];
+  const stored = isPlainFile(path) ? attempt(() => JSON.parse(readFileSync(path, 'utf8')) as unknown) : undefined;
+  const inputs = new Map<string, Map<string, string>>();
+  if (!isRecord(stored) || stored.version !== VERSION || !isRecord(stored.inputs)) return inputs;
+  for (const [input, listed] of Object.entries(stored.inputs)) {
+    const files = isRecord(listed) ? Object.entries(listed) : undefined;
+    if (!files?.every(([file, hash]) => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && pathBelow(outDir, resolve(outDir, file)) === file)) return new Map();
+    inputs.set(input, new Map(files as [string, string][]));
+  }
+  return inputs;
 }
 
 /**
@@ -74,8 +84,8 @@ function names(text: string, name: string): boolean {
 }
 
 /**
- * Removes the files an earlier export wrote and this one did not, and lists the ones of this export.
- * A file stays when it changed since, when it or a folder on its path is a symbolic link, or when it
+ * Removes the files an earlier export of the same input wrote and this one did not, and lists the
+ * ones of this export. A file that several inputs write belongs to the last one. A file stays when it changed since, when it or a folder on its path is a symbolic link, or when it
  * is an image whose name still stands in a document of the bundle.
  *
  * @param written Bundle paths this export wrote.
@@ -95,10 +105,16 @@ export function updateManifest(inDir: string, outDir: string, written: string[],
     if (hash !== undefined) files.set(file, hash);
   }
 
+  const inputs = readManifest(root);
+  // Relative to the bundle, so that both can move together.
+  const key = toPosix(relative(root, input));
+  const listed = [...(inputs.get(key) ?? [])];
+  inputs.delete(key);
+  for (const other of inputs.values()) for (const file of written) other.delete(file);
+
   const removed: string[] = [];
-  const current = new Set(written.map((file) => identity(join(root, file))));
+  const current = new Set([...written, ...[...inputs.values()].flatMap((other) => [...other.keys()])].map((file) => identity(join(root, file))));
   // Documents first, since a removed one no longer shows its images.
-  const listed = readManifest(root);
   let readings: string[] | undefined;
   let isRead = false;
   for (const [file, hash] of [...listed.filter(([name]) => isDocument(name)), ...listed.filter(([name]) => !isDocument(name))]) {
@@ -125,7 +141,9 @@ export function updateManifest(inDir: string, outDir: string, written: string[],
 
   const path = join(root, MANIFEST_FILE);
   if (isPlainFile(path) || attempt(() => lstatSync(path)) === undefined) {
-    writeFileSync(path, `${JSON.stringify({ version: VERSION, files: Object.fromEntries(files) }, null, 2)}\n`, 'utf8');
+    const stored = [...inputs.set(key, files)].filter(([, listing]) => listing.size > 0).sort(([a], [b]) => (a < b ? -1 : 1));
+    const byInput = Object.fromEntries(stored.map(([name, listing]) => [name, Object.fromEntries(listing)]));
+    writeFileSync(path, `${JSON.stringify({ version: VERSION, inputs: byInput }, null, 2)}\n`, 'utf8');
   }
   return removed.sort();
 }

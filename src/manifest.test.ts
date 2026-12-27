@@ -57,7 +57,7 @@ describe('a second export into the same directory', () => {
   it.each([
     ['missing', () => undefined],
     ['cut off', (text: string) => text.slice(0, -10)],
-    ['of another version', (text: string) => text.replace('"version": 1', '"version": 2')],
+    ['of another version', (text: string) => text.replace('"version": 2', '"version": 3')],
     ['holding a value that is no hash', (text: string) => text.replace(/"a\.md": "\w+"/, '"a.md": 1')],
     ['holding a cut hash', (text: string) => text.replace(/"a\.md": "\w+"/, '"a.md": "ab12"')],
     ['naming a file outside the bundle', (text: string) => text.replace('"a.md"', '"../a.md"')],
@@ -70,6 +70,18 @@ describe('a second export into the same directory', () => {
     remove('in/sub/b.crv');
     expect(run()).toEqual([]);
     expect(exists('out/sub/b.md')).toBe(true);
+  });
+
+  it('removes nothing of a list that does not name the input, and takes over what it writes', () => {
+    const { run, remove, manifest, exists } = bundle(FILES);
+    run();
+    const { inputs } = JSON.parse(readFileSync(manifest, 'utf8')) as { inputs: Record<string, object> };
+    writeFileSync(manifest, JSON.stringify({ version: 1, files: inputs['../in'] }));
+    remove('in/sub/b.crv');
+    expect(run()).toEqual([]);
+    expect(exists('out/sub/b.md')).toBe(true);
+    renameSync(join(dirname(manifest), '../in/a.crv'), join(dirname(manifest), '../in/c.crv'));
+    expect(run()).toEqual(['a.md']);
   });
 
   it('never removes a file outside the bundle', () => {
@@ -209,5 +221,68 @@ describe('a second export into the same directory', () => {
     write('in/a.crv', 'x\n');
     expect(run()).toEqual([]);
     expect(exists('out/assets/p.png')).toBe(true);
+  });
+});
+
+describe('exports of two inputs into the same directory', () => {
+  const TWO = { ...FILES, 'other/c.crv': 'C\n', 'other/sub/d.crv': 'D ![q](q.png)\n', 'other/sub/q.png': 'pic' };
+
+  it('removes a deleted or renamed document of its own input only', () => {
+    const { run, remove, path, exists } = bundle(TWO);
+    expect([run('in'), run('other')]).toEqual([[], []]);
+    remove('in/sub/b.crv');
+    renameSync(path('in/a.crv'), path('in/a2.crv'));
+    expect(run('in')).toEqual(['a.md', 'assets/p.png', 'sub/b.md']);
+    remove('other/sub/d.crv');
+    renameSync(path('other/c.crv'), path('other/c2.crv'));
+    expect(run('other')).toEqual(['assets/q.png', 'c.md', 'sub/d.md']);
+    expect(exists('out/a2.md') && exists('out/c2.md')).toBe(true);
+    expect([run('in'), run('other')]).toEqual([[], []]);
+  });
+
+  it('leaves a file that both write to the last writer', () => {
+    const { run, write, remove, exists } = bundle({ ...TWO, 'other/a.crv': 'A\n' });
+    run('in');
+    run('other');
+    remove('in/a.crv');
+    expect(run('in')).toEqual([]);
+    expect(exists('out/a.md')).toBe(true);
+    write('in/a.crv', 'A\n');
+    run('in');
+    remove('other/a.crv');
+    expect(run('other')).toEqual([]);
+    remove('in/a.crv');
+    expect(run('in')).toEqual(['a.md']);
+  });
+
+  it('keeps an image that a document of the other input shows', () => {
+    const { run, write, remove } = bundle(TWO);
+    run('in');
+    write('other/c.crv', '![p](/assets/p.png)\n');
+    run('other');
+    remove('in/sub/b.crv');
+    expect(run('in')).toEqual(['sub/b.md']);
+    write('other/c.crv', 'C\n');
+    run('other');
+    expect(run('in')).toEqual(['assets/p.png']);
+  });
+
+  it('knows the inputs again after all folders moved together', () => {
+    const { run, remove, path, exists } = bundle({ 'x/in/a.crv': 'A\n', 'x/in/b.crv': 'B\n', 'x/other/c.crv': 'C\n' });
+    run('x/in', 'x/out');
+    run('x/other', 'x/out');
+    renameSync(path('x'), path('y'));
+    remove('y/in/b.crv');
+    expect(run('y/in', 'y/out')).toEqual(['b.md']);
+    expect(exists('y/out/c.md')).toBe(true);
+  });
+
+  it('takes a renamed input directory for another input', () => {
+    const { run, remove, path, exists } = bundle(FILES);
+    run('in');
+    renameSync(path('in'), path('new'));
+    remove('new/sub/b.crv');
+    expect(run('new')).toEqual([]);
+    expect(exists('out/sub/b.md')).toBe(true);
   });
 });
