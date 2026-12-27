@@ -1,0 +1,87 @@
+import { importDocument } from '@markup-carve/carve/import';
+
+/** A link or image destination in inline Markdown: `<...>`, or a run without spaces whose parentheses pair or are escaped. */
+export const DEST = String.raw`<[^<>\n]*>|(?:\\.|[^\s()\\<]|\((?:\\.|[^\s()\\])*\))(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))*`;
+
+const EXTERNAL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+
+/** Whether a destination has a URL scheme or a host, so it names no file of the bundle. */
+export function isExternal(href: string): boolean {
+  return EXTERNAL_RE.test(href);
+}
+
+/** A destination as written in Markdown source, without its angle brackets and backslash escapes. */
+export function unescapeDestination(raw: string): string {
+  return raw.replace(/^<(.*)>$/, '$1').replace(/\\([!-/:-@[-`{-~])/g, '$1');
+}
+
+function decode(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
+/** The path and the `?query#fragment` of a destination. */
+export function splitDestination(href: string): { path: string; suffix: string } {
+  const cut = href.search(/[?#]/);
+  return cut < 0 ? { path: href, suffix: '' } : { path: href.slice(0, cut), suffix: href.slice(cut) };
+}
+
+/** The file name path a destination names: decoded, without query and fragment. */
+export function destinationPath(href: string): string {
+  return decode(splitDestination(href).path);
+}
+
+/** Finds the file a destination names; a name that itself holds `#`, `?` or `%` is tried before the URL reading. */
+export function resolveDestination<T>(href: string, find: (path: string) => T | undefined): { found: T; suffix: string } | null {
+  const { path, suffix } = splitDestination(href);
+  const readings = [
+    { path: href, suffix: '' },
+    { path: decode(path), suffix },
+    { path, suffix },
+  ];
+  for (const reading of readings) {
+    const found = reading.path ? find(reading.path) : undefined;
+    if (found !== undefined) return { found, suffix: reading.suffix };
+  }
+  return null;
+}
+
+/** Percent-encodes the characters of a file path that a Markdown destination or a URL reads as syntax. */
+export function encodePath(path: string): string {
+  return path
+    .replace(/[%#?\s()<>\\"`]|&(?=#?\w+;)/g, (c) => (c === '(' ? '%28' : c === ')' ? '%29' : encodeURIComponent(c)));
+}
+
+const LITERAL_CONSTRUCTS = new Set(['codeText', 'codeFenced', 'codeIndented', 'htmlFlow', 'htmlText']);
+const MAY_HOLD_LITERAL_RE = /`|~~~|^(?: {4}|\t)|<[a-z!?/]/im;
+
+/** Like `String.replace`, but leaves matches inside Markdown code and raw HTML as they are. */
+export function replaceOutsideCode(markdown: string, re: RegExp, replacer: (...args: string[]) => string): string {
+  if (!MAY_HOLD_LITERAL_RE.test(markdown)) return markdown.replace(re, replacer);
+  let literals: { start: number; end: number }[] | undefined;
+  let next = 0;
+  return markdown.replace(re, (...args) => {
+    literals ??= literalRanges(markdown);
+    const at = args.find((arg) => typeof arg === 'number') as number;
+    while (next < literals.length && literals[next].end <= at) next += 1;
+    return next < literals.length && literals[next].start <= at ? args[0] : replacer(...args);
+  });
+}
+
+function literalRanges(markdown: string): { start: number; end: number }[] {
+  const constructs = importDocument(markdown, { from: 'gfm', constructs: true }).constructs ?? [];
+  const bytes = Buffer.from(markdown, 'utf8');
+  let byte = 0;
+  let index = 0;
+  const indexOf = (target: number): number => {
+    index += bytes.toString('utf8', byte, target).length;
+    byte = target;
+    return index;
+  };
+  return constructs
+    .filter((c) => LITERAL_CONSTRUCTS.has(c.construct))
+    .map(({ range }) => ({ start: indexOf(range.startOffset), end: indexOf(range.endOffset) }));
+}
