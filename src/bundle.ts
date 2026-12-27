@@ -1,15 +1,17 @@
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import yaml from 'js-yaml';
-import { parse, type Diagnostic, type DocumentNode } from '@markup-carve/carve';
+import type { Diagnostic, DocumentNode } from '@markup-carve/carve';
+import { fileSystemResolver } from '@markup-carve/carve/node';
 import { toMarkdown } from '@markup-carve/carve/export';
-import { splitFrontMatter, type FrontMatterFormat } from './frontmatter.js';
+import { inFile, parseCarve, type FrontMatterFormat } from './frontmatter.js';
 import { prepareTree } from './render.js';
 import { rewriteTreeLinks } from './links.js';
 import { encodePath } from './destinations.js';
 import { copyTreeAssets, createAssetRegistry } from './assets.js';
 import { gitLog } from './log.js';
 import { listCrvFiles } from './files.js';
+import { RESERVED_FILES } from './import.js';
 import { buildHeadingIndex, markdownAnchors, treeHeadingIds } from './headings.js';
 import { findDiagramFences, type DiagramFence } from './diagrams.js';
 import type { OkfProfileMode, PortabilityViolation } from './profile.js';
@@ -74,22 +76,34 @@ interface Parsed {
   violations: PortabilityViolation[];
 }
 
-/** Export a directory tree of `.crv` files into an OKF bundle at `outDir`. */
+/**
+ * Export a directory tree of `.crv` files into an OKF bundle at `outDir`. Includes are expanded
+ * below `inDir`. Throws before it writes a file when a source would be written as the generated
+ * `index.md` or `log.md`, or when front matter cannot be read.
+ */
 export function exportBundle(inDir: string, outDir: string, opts: ExportOptions = {}): ExportReport {
   const defaultType = opts.defaultType ?? 'document';
   const withAssets = opts.assets ?? true;
-  mkdirSync(outDir, { recursive: true });
 
   // Pass 1: parse every file and index slugs + heading anchors bundle-wide.
   const files = listCrvFiles(inDir);
+  for (const file of files) {
+    const target = file.replace(/\.crv$/, '.md');
+    if (RESERVED_FILES.has(target)) throw new Error(`${file}: the export generates ${target} itself; rename the source file`);
+  }
+  const resolver = fileSystemResolver(realpathSync(inDir));
   const parsed: Parsed[] = files.map((file) => {
     const slug = file.slice(0, -'.crv'.length);
     const src = readFileSync(join(inDir, file), 'utf8');
-    const { meta, format, body } = splitFrontMatter(src);
-    return { file, slug, dir: posix.dirname(file) === '.' ? '' : posix.dirname(file), meta, format, ...prepareTree(parse(body), opts) };
+    const { meta, format, tree } = inFile(file, () => parseCarve(src, { includes: { resolver, file } }));
+    return { file, slug, dir: posix.dirname(file) === '.' ? '' : posix.dirname(file), meta, format, ...prepareTree(tree, opts) };
   });
   const crvToSlug = new Map(parsed.map((p) => [p.file, p.slug]));
-  const headingIndex = buildHeadingIndex(parsed.map((p) => ({ slug: p.slug, ids: treeHeadingIds(p.tree) })));
+  // A file's own heading wins over a copy that another file includes.
+  const headingIndex = buildHeadingIndex([
+    ...parsed.map((p) => ({ slug: p.slug, ids: treeHeadingIds(p.tree, false) })),
+    ...parsed.map((p) => ({ slug: p.slug, ids: treeHeadingIds(p.tree) })),
+  ]);
   const trees = new Map(parsed.map((p) => [p.slug, p.tree]));
   const anchors = new Map<string, Map<string, string>>();
   const anchor = (slug: string, id: string): string | undefined => {
@@ -98,6 +112,8 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
     return known.get(id.normalize('NFC'));
   };
   const assetRegistry = createAssetRegistry();
+
+  mkdirSync(outDir, { recursive: true });
 
   // Pass 2: render, rewrite links, copy assets, write output preserving structure.
   const concepts: ConceptReport[] = [];

@@ -38,18 +38,19 @@ export function buildHeadingIndex(entries: { slug: string; ids: string[] }[]): H
   return index;
 }
 
-function headings(node: Tree): Tree[] {
+function headings(node: Tree, included = true): Tree[] {
   if (node.type === 'heading') return [node];
-  return childLists(node).flatMap(([, list]) => list.flatMap(headings));
+  if (node.type === 'include' && !included) return [];
+  return childLists(node).flatMap(([, list]) => list.flatMap((child) => headings(child, included)));
 }
 
 function headingId(heading: Tree): string | undefined {
   return (heading.attrs as { id?: string } | undefined)?.id ?? (heading.generatedId as string | undefined);
 }
 
-/** The Carve ids of the headings of a parsed tree, in document order. */
-export function treeHeadingIds(tree: DocumentNode): string[] {
-  return headings(tree as unknown as Tree).flatMap((heading) => headingId(heading) ?? []);
+/** The Carve ids of the headings of a parsed tree, in document order, with or without those of included files. */
+export function treeHeadingIds(tree: DocumentNode, included = true): string[] {
+  return headings(tree as unknown as Tree, included).flatMap((heading) => headingId(heading) ?? []);
 }
 
 /** The Markdown anchor of each heading by its Carve id in NFC, read from the links the writer makes to them. */

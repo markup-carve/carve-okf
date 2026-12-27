@@ -146,4 +146,9 @@ function main(): void {
   }
 }
 
-main();
+try {
+  main();
+} catch (error) {
+  w(`carve-okf: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+}

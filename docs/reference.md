@@ -38,12 +38,16 @@ Export options:
 `import` takes `--include-reserved` to also import the generated `index.md` and
 `log.md`. Every `.crv` under the input directory becomes `<slug>.md` in the
 output, preserving subdirectory structure, alongside a generated `index.md` and
-`log.md`.
+`log.md`. The export stops before it writes a file when the input root holds an
+`index.crv` or `log.crv`, which those two would overwrite, or when front matter
+cannot be read.
 
 `import` copies the bundle images a document shows to the same path in the output
 and writes their destinations relative to the document. A local image the bundle
 does not hold is reported. `validate` reads links, images and reference
-definitions as Markdown does, so code and external URLs are not checked.
+definitions as Markdown does, so code and external URLs are not checked. Front
+matter it cannot read is an error of that file, and the other files are still
+checked.
 
 ## Library
 
@@ -97,13 +101,16 @@ Portability is reported from two complementary, engine-backed sources:
 - Carve front matter (`---yaml`, `---toml`, `---json`, or a bare `---` for
   YAML) and `+++` TOML front matter, mapped to OKF YAML front matter with the
   required `type` injected when absent. A block in any other format is dropped
-  from the body without a mapping. As in Carve, a first-line `---` with no
+  from the body without a mapping. A Carve block may stand below an attribute
+  line. As in Carve, a first-line `---` with no
   closer is front matter through the end of the document. On import, OKF
   Markdown front matter opens with a bare `---` or `+++` and needs a closer;
   `carve-okf import` writes a bare `---`, the spelling `carve fmt` writes for YAML.
 - Cross-document `foo.crv` links rewritten to root-relative `/foo.md`, with
   unresolved targets reported. A destination may be percent-encoded, and the
   written path is encoded where Markdown or a URL needs it. Code is never changed.
+- Includes (`{{ part.crv }}`) expanded from files below the input directory. One
+  that cannot be read stays as its source line and is reported.
 - Local images copied into `assets/` and their paths rewritten. A fragment such as
   `diagram.svg#part` is kept.
 - A git-derived `log.md` (a generated stub when the input is not under version
