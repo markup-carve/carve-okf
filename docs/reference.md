@@ -68,6 +68,9 @@ Portability is reported from two complementary, engine-backed sources:
    node vocabulary. Carve 0.2 has no custom profiles (its `profile` option names
    the four HTML profiles), so the deny lists live in `carve-okf`. In strict
    mode `degradeTree` replaces each denied node with its text before writing.
+   Titles, group labels and captions stay as paragraphs, and a line block keeps
+   its line breaks. In strict `commonmark` mode a footnote reference becomes its
+   key in brackets and the notes stand at the end as `[key]: text` paragraphs.
 2. The Markdown writer's **loss report** (`toMarkdown` of
    `@markup-carve/carve/export`). It records raw content the writer drops
    (`raw-format-dropped`) and destinations it refuses (`destination-denied`).
