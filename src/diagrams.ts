@@ -51,20 +51,26 @@ export interface DiagramFence {
 export function findDiagramFences(markdown: string): DiagramFence[] {
   const found: DiagramFence[] = [];
   const lines = markdown.split(/\r?\n/).map(expandTabs);
-  let open: { char: string; len: number; prefix: string } | null = null;
+  let open: { char: string; len: number } | null = null;
+  // The container of the last fence, which a later fence can continue.
+  let container = '';
   lines.forEach((line, i) => {
-    if (open) {
-      const text = insideContainer(line, open.prefix);
-      const close = text === null ? null : /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(text);
-      const closed = close !== null && close[1][0] === open.char && close[1].length >= open.len;
-      if (text === null || closed) open = null;
-      if (text !== null) return;
+    const text = insideContainer(line, container);
+    if (text === null) {
+      open = null;
+      container = '';
+    } else if (open) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(text);
+      if (close && close[1][0] === open.char && close[1].length >= open.len) open = null;
+      return;
     }
-    const prefix = CONTAINER_PREFIX.exec(line)?.[0] ?? '';
-    const rest = line.slice(prefix.length);
+    const inner = text ?? line;
+    const prefix = CONTAINER_PREFIX.exec(inner)?.[0] ?? '';
+    const rest = inner.slice(prefix.length);
     const m = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)/.exec(rest);
     if (!m) return;
-    open = { char: m[1][0], len: m[1].length, prefix };
+    open = { char: m[1][0], len: m[1].length };
+    container += prefix;
     const lang = m[2].toLowerCase();
     if (DIAGRAM_LANGS.has(lang)) found.push({ lang, line: i + 1 });
   });

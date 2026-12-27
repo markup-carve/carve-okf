@@ -52,6 +52,12 @@ describe('findDiagramFences', () => {
     expect(findDiagramFences('~~~js\r\nx\r\n~~~\r\n~~~mermaid\r\ny\r\n~~~\r\n')).toEqual([{ lang: 'mermaid', line: 4 }]);
   });
 
+  it('keeps the list indentation after a fence is closed', () => {
+    const head = '10. ~~~js\n    ~~~\n\n';
+    expect(findDiagramFences(`${head}    ~~~~md\n    - ~~~mermaid\n      x\n      ~~~\n    ~~~~\n`)).toEqual([]);
+    expect(findDiagramFences(`${head}    ~~~mermaid\n    x\n    ~~~\n`)).toEqual([{ lang: 'mermaid', line: 4 }]);
+  });
+
   it('measures a tab in columns', () => {
     expect(findDiagramFences('- ~~~~md\n\tcontent\n  ~~~mermaid\n  x\n  ~~~\n  ~~~~\n')).toEqual([]);
   });
