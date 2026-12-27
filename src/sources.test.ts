@@ -57,6 +57,11 @@ describe('text and blocks below front matter', () => {
 });
 
 describe('a NUL character outside front matter', () => {
+  it('is not confused by an attribute with the same text', () => {
+    const { src, out } = writeTree({ 'a.crv': '{title="\u2028---a: \uFFFD"}\n---yaml\na: \0\n---\n' });
+    expect(() => exportBundle(src, out)).toThrow('a.crv: invalid yaml front matter');
+  });
+
   it('changes nothing in it', () => {
     const { read } = exported({ 'a.crv': '{title="a\0b"}\n---json\n{"type":"a\uFFFDb"}\n---\nx\n' });
     expect(read('a.md')).toContain('type: a\uFFFDb\n');
@@ -101,6 +106,7 @@ describe('malformed front matter', () => {
     '---json\n{"type":"a\0b"}\n',
     '---json\n{"type":"a\0b"}',
     '---json\r\n{"type":"a\0b"}\r\n---\r\n',
+    '---json\n{\r"type":"a\0b"}\n---\n',
   ])('refuses a NUL character in %j', (source) => {
     const { src, out } = writeTree({ 'a.crv': source });
     expect(() => exportBundle(src, out)).toThrow('a.crv: invalid json front matter');
