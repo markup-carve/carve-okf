@@ -4,6 +4,7 @@ import yaml from 'js-yaml';
 import type { Diagnostic, DocumentNode } from '@markup-carve/carve';
 import { toMarkdown } from '@markup-carve/carve/export';
 import { inFile, parseCarve, type FrontMatterFormat } from './frontmatter.js';
+import { includeResolver, mergeIncludes } from './includes.js';
 import { prepareTree } from './render.js';
 import { rewriteTreeLinks } from './links.js';
 import { encodePath } from './destinations.js';
@@ -76,9 +77,9 @@ interface Parsed {
 }
 
 /**
- * Export a directory tree of `.crv` files into an OKF bundle at `outDir`. Throws before it writes
- * a file when front matter cannot be read, or when a source would be written as the generated
- * `index.md` or `log.md`.
+ * Export a directory tree of `.crv` files into an OKF bundle at `outDir`. Includes are expanded from
+ * files below `inDir`. Throws before it writes a file when front matter cannot be read, or when a
+ * source would be written as the generated `index.md` or `log.md`.
  */
 export function exportBundle(inDir: string, outDir: string, opts: ExportOptions = {}): ExportReport {
   const defaultType = opts.defaultType ?? 'document';
@@ -91,14 +92,21 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
     const target = file.replace(/\.crv$/, '.md').toLowerCase();
     if (RESERVED_FILES.has(target)) throw new Error(`${file}: the export generates ${target} itself; rename the source file`);
   }
+  const resolver = includeResolver(inDir);
   const parsed: Parsed[] = files.map((file) => {
     const slug = file.slice(0, -'.crv'.length);
     const src = readFileSync(join(inDir, file), 'utf8');
-    const { meta, format, tree } = inFile(file, () => parseCarve(src));
-    return { file, slug, dir: posix.dirname(file) === '.' ? '' : posix.dirname(file), meta, format, ...prepareTree(tree, opts) };
+    const dir = posix.dirname(file) === '.' ? '' : posix.dirname(file);
+    const { meta, format, tree } = inFile(file, () => parseCarve(src, { includes: { resolver, file } }));
+    mergeIncludes(tree, dir);
+    return { file, slug, dir, meta, format, ...prepareTree(tree, opts) };
   });
   const crvToSlug = new Map(parsed.map((p) => [p.file, p.slug]));
-  const headingIndex = buildHeadingIndex(parsed.map((p) => ({ slug: p.slug, ids: treeHeadingIds(p.tree) })));
+  // A file's own heading wins over a copy that another file includes.
+  const headingIndex = buildHeadingIndex([
+    ...parsed.map((p) => ({ slug: p.slug, ids: treeHeadingIds(p.tree, false) })),
+    ...parsed.map((p) => ({ slug: p.slug, ids: treeHeadingIds(p.tree) })),
+  ]);
   const trees = new Map(parsed.map((p) => [p.slug, p.tree]));
   const anchors = new Map<string, Map<string, string>>();
   const anchor = (slug: string, id: string): string | undefined => {

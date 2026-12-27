@@ -114,6 +114,9 @@ Portability is reported from two complementary, engine-backed sources:
 - Cross-document `foo.crv` links rewritten to root-relative `/foo.md`, with
   unresolved targets reported. A destination may be percent-encoded, and the
   written path is encoded where Markdown or a URL needs it. Code is never changed.
+- Includes (`{{ part.crv }}`) expanded from files below the input directory. Links,
+  images and footnotes of an included file keep their meaning in the including one.
+  An include that cannot be read stays as its source line and is reported.
 - Local images copied into `assets/` and their paths rewritten. A fragment such as
   `diagram.svg#part` is kept.
 - A git-derived `log.md` (a generated stub when the input is not under version

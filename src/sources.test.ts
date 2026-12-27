@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { exportBundle } from './bundle.js';
+import { exportBundle, type ExportOptions } from './bundle.js';
 import { splitFrontMatter } from './frontmatter.js';
 import { importBundle } from './import.js';
 import { rewriteLinksToCarve } from './links.js';
@@ -20,14 +20,96 @@ function writeTree(files: Record<string, string>): { src: string; out: string } 
   return { src: join(base, 'in'), out: join(base, 'out') };
 }
 
-function exported(files: Record<string, string>) {
+function exported(files: Record<string, string>, opts: ExportOptions = {}) {
   const { src, out } = writeTree(files);
-  const report = exportBundle(src, out);
+  const report = exportBundle(src, out, opts);
   return { report, read: (name: string) => readFileSync(join(out, name), 'utf8') };
 }
 
 afterEach(() => {
   for (const base of bases.splice(0)) rmSync(base, { recursive: true, force: true });
+});
+
+describe('includes', () => {
+  it('expands a file below the input directory', () => {
+    const { read, report } = exported({
+      'sub/a.crv': '{{ ../part.crv }}\n',
+      'part.crv': '---\ntype: part\n---\nShared text.\n',
+    });
+    expect(read('sub/a.md')).toBe('---\ntype: document\n---\n\nShared text.\n');
+    expect(report.concepts.map((c) => c.losses)).toEqual([[], []]);
+  });
+
+  it('keeps and reports an include outside the input directory', () => {
+    const { src, out } = writeTree({ 'a.crv': '{{ ../secret.crv }}\n' });
+    writeFileSync(join(src, '..', 'secret.crv'), 'Secret\n');
+    const [concept] = exportBundle(src, out).concepts;
+    expect(concept.losses.map((l) => l.code)).toEqual(['include-unresolved']);
+    expect(readFileSync(join(out, 'a.md'), 'utf8')).toContain('{{ ../secret.crv }}');
+  });
+
+  it('links a heading to the file that holds it, not to one that includes it', () => {
+    const { read } = exported({ 'a.crv': '{{ part.crv }}\n', 'part.crv': '= Shared\n', 'z.crv': '</#Shared>\n' });
+    expect(read('z.md')).toContain('[Shared](/part.md#shared)');
+  });
+
+  it('reads links and images from the folder of the included file', () => {
+    const { read, report } = exported({
+      'a.crv': '{{ sub/part.crv }}\n',
+      'pic.png': 'wrong',
+      'sub/part.crv': '[d](doc.crv#H) ![p](pic.png) [r][k] [s](#top) [u](https://x.y/z)\n\n[k]: ../a.crv\n\n{{ n/deep.crv }}\n',
+      'sub/doc.crv': '= H\n',
+      'sub/pic.png': 'right',
+      'sub/n/deep.crv': '[up](../doc.crv) [r][k]\n\n[k]: ../part.crv\n',
+    });
+    expect(read('a.md')).toContain('[d](/sub/doc.md#h) ![p](/assets/pic.png) [r](/a.md) [s](#top) [u](https://x.y/z)');
+    expect(read('a.md')).toContain('[up](/sub/doc.md) [r](/sub/part.md)');
+    expect(read('assets/pic.png')).toBe('right');
+    expect(report.concepts.flatMap((c) => [...c.unresolvedLinks, ...c.assetsMissing])).toEqual([]);
+  });
+
+  it('keeps the footnotes of each file apart', () => {
+    const { read } = exported({
+      'a.crv': '{{ b.crv }}\n\n{{ c.crv }}\n\nA[^1]\n\n[^1]: Note a\n',
+      'b.crv': 'B[^1]\n\n[^1]: Note b\n',
+      'c.crv': 'C[^1]\n\n[^1]: Note c\n',
+    });
+    expect(read('a.md')).toContain('B[^1-2]\n\nC[^1-3]\n\nA[^1]\n');
+    for (const note of ['[^1]: Note a', '[^1-2]: Note b', '[^1-3]: Note c']) expect(read('a.md')).toContain(note);
+  });
+
+  it('lets an included file use the definitions of the including one', () => {
+    const { read } = exported({
+      'a.crv': '[k]: doc.crv\n\n[^n]: Note\n\n{{ sub/part.crv }}\n',
+      'doc.crv': 'x\n',
+      'sub/part.crv': '[link][k] and Text[^n]\n',
+    });
+    expect(read('a.md')).toContain('[link](/doc.md) and Text[^n]\n\n[^n]: Note\n');
+    const bare = exported({ 'a.crv': '[k]: doc.html\n\n{{ sub/part.crv }}\n', 'sub/part.crv': '[link][k]\n' }, { assets: false });
+    expect(bare.read('a.md')).toContain('[link](doc.html)');
+  });
+
+  it('keeps the footnote of a file included in a quote', () => {
+    const { read } = exported({ 'a.crv': '> {{ part.crv }}\n', 'part.crv': 'Part[^n]\n\n[^n]: Note\n' });
+    expect(read('a.md')).toContain('> Part[^n]\n\n[^n]: Note\n');
+  });
+
+  it('keeps footnotes apart whose keys differ only in case', () => {
+    const { read } = exported({ 'a.crv': 'A[^A]\n\n[^A]: One\n\n{{ b.crv }}\n', 'b.crv': 'B[^a]\n\n[^a]: Two\n' });
+    expect(read('a.md')).toContain('A[^A]\n\nB[^a-2]\n');
+  });
+
+  it('does not expand a file that is not UTF-8', () => {
+    const { src, out } = writeTree({ 'a.crv': '{{ part.crv }}\n' });
+    writeFileSync(join(src, 'part.crv'), Buffer.from([0x61, 0xff, 0x62]));
+    expect(exportBundle(src, out).concepts[0].losses.map((l) => l.code)).toEqual(['include-unresolved']);
+  });
+
+  it('drops TOML front matter of an included file but not of a code sample', () => {
+    const part = '+++\ntype = "part"\n+++\n= Title\n';
+    const { read } = exported({ 'a.crv': '{{ part.crv }}\n\n{{ part.crv @code }}\n', 'part.crv': part });
+    expect(read('a.md')).toBe(`---\ntype: document\n---\n\n# Title\n\n\`\`\`\n${part}\`\`\`\n`);
+  });
 });
 
 describe('Carve front matter', () => {
