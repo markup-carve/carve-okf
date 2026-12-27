@@ -47,11 +47,10 @@ const isPlainFile = (path: string): boolean => attempt(() => lstatSync(path).isF
 
 const isLink = (path: string): boolean => attempt(() => lstatSync(path).isSymbolicLink()) ?? false;
 
-/** False only where `file` is known to be missing below `dir`, not where it cannot be looked at or a link leads nowhere. */
+/** False only where `file` is known to be no file below `dir`, not where it cannot be looked at or a link leads nowhere. */
 function mayExist(dir: string, file: string): boolean {
   try {
-    statSync(join(dir, file));
-    return true;
+    return statSync(join(dir, file)).isFile();
   } catch (error) {
     if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return true;
     const parts = file.split('/');
@@ -215,6 +214,11 @@ export class BundleFiles {
           continue;
         }
       }
+      // Another export may just have claimed the file.
+      if (manifestText(root) !== text) {
+        files.set(file, hash);
+        continue;
+      }
       try {
         unlinkSync(path);
         removed.push(file);
@@ -225,9 +229,10 @@ export class BundleFiles {
     }
 
     const path = join(root, MANIFEST_FILE);
-    // Where another export stored its list just now, that one stays.
-    if ((isPlainFile(path) || stamp(path) === undefined) && manifestText(root) === text) {
-      const stored = [...inputs.set(key, files)].filter(([, listing]) => listing.size > 0).sort(([a], [b]) => (a < b ? -1 : 1));
+    if (isPlainFile(path) || stamp(path) === undefined) {
+      // Where another export stored its list just now, neither list is right, and an empty one removes nothing.
+      const all = manifestText(root) === text ? inputs.set(key, files) : new Map<string, Map<string, string>>();
+      const stored = [...all].filter(([, listing]) => listing.size > 0).sort(([a], [b]) => (a < b ? -1 : 1));
       const byInput = Object.fromEntries(stored.map(([name, listing]) => [name, Object.fromEntries(listing)]));
       // Replaced as a whole, so that no other export reads half of it.
       const temporary = `${path}.${randomUUID()}.tmp`;

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -298,6 +298,32 @@ describe('an export whose input or bundle is not as expected', () => {
     renameSync(path('out/sub/b.md'), path('b.md'));
     symlinkSync(path('b.md'), path('out/sub/b.md'));
     expect([run(), run()]).toEqual([[], []]);
+  });
+
+  it('removes nothing and empties the list when another export stores it at the same moment', () => {
+    const { run, remove, write, path, manifest, exists } = bundle({ ...FILES, 'other/c.crv': 'C\n' });
+    run();
+    remove('in/sub/b.crv');
+    const slow = new BundleFiles(path('in'), path('out'));
+    const parse = JSON.parse;
+    // The other list arrives right after this export has read the old one.
+    const spy = vi.spyOn(JSON, 'parse').mockImplementationOnce((text: string) => {
+      write(`out/${MANIFEST_FILE}`, `${text} `);
+      return parse(text) as unknown;
+    });
+    const removed = slow.finish(['index.md', 'log.md', 'a.md'], []);
+    spy.mockRestore();
+    expect(removed).toEqual([]);
+    expect(exists('out/sub/b.md')).toBe(true);
+    expect(JSON.parse(readFileSync(manifest, 'utf8'))).toEqual({ version: 2, inputs: {} });
+  });
+
+  it('removes a document whose source became a folder', () => {
+    const { run, remove, write } = bundle(FILES);
+    run();
+    remove('in/sub/b.crv');
+    write('in/sub/b.crv/y.crv', 'Y\n');
+    expect(run()).toEqual(['assets/p.png', 'sub/b.md']);
   });
 
   it('keeps a document that another export wrote while this one ran', () => {
