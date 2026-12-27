@@ -55,7 +55,7 @@ describe('nested bundle export', () => {
   it('resolves a cross-file heading reference to the defining file', () => {
     exportBundle(inDir, outDir);
     const root = readFileSync(join(outDir, 'index-doc.md'), 'utf8');
-    expect(root).toContain('[Widget-Basics](/guide/intro.md#Widget-Basics)');
+    expect(root).toContain('[Widget-Basics](/guide/intro.md#widget-basics)');
   });
 
   it('validates clean and round-trips the structure back to Carve', () => {

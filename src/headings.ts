@@ -1,4 +1,6 @@
-import { render } from '@markup-carve/carve';
+import { render, type DocumentNode } from '@markup-carve/carve';
+import { toMarkdown } from '@markup-carve/carve/export';
+import { childLists, type Tree } from './profile.js';
 
 // Carve wraps each heading in a `<section id="...">`; the id is Carve's
 // canonical heading anchor (case-preserved, punctuation stripped, spaces to
@@ -20,8 +22,8 @@ export function headingIds(body: string): string[] {
 
 /**
  * A bundle-wide index from a heading id to the concept slug that defines it.
- * Carve compares heading references against ids exactly, so the key is the id
- * as written; the first definer wins on a collision.
+ * Carve compares heading references against ids exactly, once both are in NFC, so
+ * the key is the id in NFC; the first definer wins on a collision.
  */
 export type HeadingIndex = Map<string, { slug: string; id: string }>;
 
@@ -29,8 +31,62 @@ export function buildHeadingIndex(entries: { slug: string; ids: string[] }[]): H
   const index: HeadingIndex = new Map();
   for (const { slug, ids } of entries) {
     for (const id of ids) {
-      if (!index.has(id)) index.set(id, { slug, id });
+      const key = id.normalize('NFC');
+      if (!index.has(key)) index.set(key, { slug, id });
     }
   }
   return index;
+}
+
+function headings(node: Tree): Tree[] {
+  if (node.type === 'heading') return [node];
+  return childLists(node).flatMap(([, list]) => list.flatMap(headings));
+}
+
+function headingId(heading: Tree): string | undefined {
+  return (heading.attrs as { id?: string } | undefined)?.id ?? (heading.generatedId as string | undefined);
+}
+
+/** The Carve ids of the headings of a parsed tree, in document order. */
+export function treeHeadingIds(tree: DocumentNode): string[] {
+  return headings(tree as unknown as Tree).flatMap((heading) => headingId(heading) ?? []);
+}
+
+/** The anchors the writer links to, by heading id, when a document holds only these headings. */
+function writtenAnchors(tree: DocumentNode, nodes: Tree[]): Map<string, string> {
+  const ids = [...new Set(nodes.flatMap((heading) => headingId(heading) ?? []))];
+  const links = ids.map((id) => ({
+    type: 'paragraph',
+    children: [{ type: 'link', href: `#${id}`, children: [{ type: 'text', value: 'x' }] }],
+  }));
+  const written = toMarkdown({ type: 'document', astVersion: tree.astVersion, children: [...links, ...nodes] } as unknown as DocumentNode);
+  const lines = written.output.split('\n').filter(Boolean);
+  return new Map(ids.map((id, i) => [id, lines[i].slice('[x](#'.length, -1)]));
+}
+
+// The writer numbers equal headings only; GFM also skips a number that the text of another heading gives.
+function numberedAnchors(tree: DocumentNode, nodes: Tree[]): Map<string, string> {
+  const anchors = new Map<string, string>();
+  const used = new Map<string, number>();
+  for (const heading of nodes) {
+    // On its own the heading would get another generated id, so it is pinned.
+    const pinned = { ...heading, attrs: { ...(heading.attrs as object | undefined), id: headingId(heading) } };
+    for (const [id, slug] of writtenAnchors(tree, [pinned])) {
+      let anchor = slug;
+      let count = used.get(slug) ?? 0;
+      while (used.has(anchor)) anchor = `${slug}-${(count += 1)}`;
+      used.set(anchor, 0);
+      used.set(slug, count);
+      if (!anchors.has(id)) anchors.set(id, anchor);
+    }
+  }
+  return anchors;
+}
+
+/** The Markdown anchor of each heading by its Carve id in NFC, read from the links the writer makes to them. */
+export function markdownAnchors(tree: DocumentNode): Map<string, string> {
+  const nodes = headings(tree as unknown as Tree);
+  let anchors = writtenAnchors(tree, nodes);
+  if (new Set(anchors.values()).size < anchors.size) anchors = numberedAnchors(tree, nodes);
+  return new Map([...anchors].map(([id, anchor]) => [id.normalize('NFC'), anchor]));
 }

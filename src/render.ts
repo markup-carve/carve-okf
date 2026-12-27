@@ -63,14 +63,20 @@ function stripTasks(node: Tree, found: { count: number }, strip: boolean): Tree 
  * full fidelity while still carrying both signals.
  */
 export function renderBody(body: string, opts: RenderOptions = {}): RenderedBody {
+  const { tree, violations } = prepareTree(parse(body), opts);
+  const result = toMarkdown(tree);
+  return { markdown: result.output, violations, losses: result.diagnostics };
+}
+
+/** The tree the Markdown writer gets, degraded in strict mode, and the violations of the tree as authored. */
+export function prepareTree(authored: DocumentNode, opts: RenderOptions = {}): { tree: DocumentNode; violations: PortabilityViolation[] } {
   const mode = opts.mode ?? 'gfm';
   const profile = okfProfile(mode, 'to_text');
 
-  let tree: DocumentNode = parse(body);
-  const violations = portabilityViolations(tree, profile);
+  const violations = portabilityViolations(authored, profile);
 
   const tasks = { count: 0 };
-  const stripped = stripTasks(tree as unknown as Tree, tasks, mode === 'commonmark' && !!opts.strict);
+  const stripped = stripTasks(authored as unknown as Tree, tasks, mode === 'commonmark' && !!opts.strict);
   if (mode === 'commonmark' && tasks.count > 0) {
     violations.push({
       nodeType: 'list_item',
@@ -78,10 +84,7 @@ export function renderBody(body: string, opts: RenderOptions = {}): RenderedBody
       reasonDescription: 'task list (GFM extension) is not portable in commonmark mode',
     });
   }
-  if (opts.strict) tree = degradeTree(stripped as unknown as DocumentNode, profile);
-
-  const result = toMarkdown(tree);
-  return { markdown: result.output, violations, losses: result.diagnostics };
+  return { tree: opts.strict ? degradeTree(stripped as unknown as DocumentNode, profile) : authored, violations };
 }
 
 /** One violation as a line of text, for reports. */

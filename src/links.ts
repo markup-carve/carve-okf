@@ -1,5 +1,19 @@
 import { posix } from 'node:path';
+import type { DocumentNode } from '@markup-carve/carve';
 import type { HeadingIndex } from './headings.js';
+import {
+  DEST,
+  decode,
+  destinationPath,
+  encodePath,
+  isExternal,
+  replaceFragment,
+  replaceOutsideCode,
+  resolveDestination,
+  splitDestination,
+  unescapeDestination,
+} from './destinations.js';
+import { childLists, type Tree } from './profile.js';
 
 export interface LinkRewriteResult {
   markdown: string;
@@ -18,18 +32,69 @@ export interface LinkContext {
   slug?: string;
 }
 
-// A Markdown inline link or image destination pointing at a `.crv` file, with an
-// optional `#fragment` and an optional `"title"`. The target may be nested
-// (`sub/foo.crv`) or dot-relative (`../foo.crv`).
-const CRV_LINK_RE = /(!?)\]\(([^)\s]+?\.crv)(#[^)\s"]*)?(\s+"[^"]*")?\)/g;
+// A Markdown inline link or image destination with an optional `"title"`.
+const LINK_RE = new RegExp(`(!?)\\]\\((${DEST})(\\s+"[^"]*")?\\)`, 'g');
 // A literal heading cross-reference the Markdown renderer left in the text
 // because it could not resolve it within this document, e.g. `</#section-id>`.
-const HEADING_REF_RE = /<\/#([^>\s]+)>/g;
+const HEADING_REF_RE = /(?<!\\)<\/#([^>\s]+)>/g;
 
 /** Resolve a link target relative to a bundle directory, as a POSIX bundle path. */
 function resolveTarget(dir: string, href: string): string {
   const joined = dir ? posix.join(dir, href) : href;
   return posix.normalize(joined);
+}
+
+type LinkTarget = { slug: string; suffix: string } | 'unresolved' | null;
+
+/** The concept an internal `.crv` destination names; null for any other destination. */
+function linkTarget(href: string, ctx: LinkContext): LinkTarget {
+  if (isExternal(href)) return null;
+  const hit = resolveDestination(href, (path) => ctx.crvToSlug.get(resolveTarget(ctx.dir, path)));
+  if (hit) return { slug: hit.found, suffix: hit.suffix };
+  return destinationPath(href).endsWith('.crv') ? 'unresolved' : null;
+}
+
+export interface TreeLinkContext extends LinkContext {
+  /** The anchor a heading of another concept has in its Markdown, by Carve id. */
+  anchor(slug: string, id: string): string | undefined;
+}
+
+function rewriteReference(node: Tree, inLink: boolean, ctx: TreeLinkContext): void {
+  const id = node.key as string;
+  const hit = ctx.headingIndex?.get(id.normalize('NFC'));
+  const text = { type: 'text', value: id };
+  delete node.key;
+  delete node.namespace;
+  delete node.display;
+  if (inLink) {
+    Object.assign(node, text);
+    return;
+  }
+  const cross = hit && hit.slug !== ctx.slug;
+  const href = cross ? `/${encodePath(hit.slug)}.md#${ctx.anchor(hit.slug, id) ?? hit.id}` : `#${id}`;
+  Object.assign(node, { type: 'link', href, children: [text] });
+}
+
+/** {@link rewriteLinks} on the tree, in place, with Markdown anchors for heading fragments; returns the unresolved targets. */
+export function rewriteTreeLinks(tree: DocumentNode, ctx: TreeLinkContext): string[] {
+  const unresolved: string[] = [];
+  const rewrite = (node: Tree, field: 'href' | 'src'): void => {
+    const href = node[field];
+    const target = typeof href === 'string' ? linkTarget(href, ctx) : null;
+    if (target === 'unresolved') unresolved.push(splitDestination(href as string).path);
+    if (target === null || target === 'unresolved') return;
+    const { slug, suffix } = target;
+    node[field] = `/${encodePath(slug)}.md${replaceFragment(suffix, (id) => ctx.anchor(slug, id))}`;
+  };
+  const walk = (node: Tree, inLink: boolean): void => {
+    // A link with a key is written with the destination of its definition.
+    if (node.type === 'link_reference_definition' || (node.type === 'link' && !node.key)) rewrite(node, 'href');
+    else if (node.type === 'image' && !node.key) rewrite(node, 'src');
+    else if (node.type === 'xref' && node.namespace === 'heading' && node.href === undefined) rewriteReference(node, inLink, ctx);
+    for (const [, list] of childLists(node)) for (const child of list) walk(child, inLink || node.type === 'link');
+  };
+  walk(tree as unknown as Tree, false);
+  return unresolved;
 }
 
 /**
@@ -40,20 +105,20 @@ function resolveTarget(dir: string, href: string): string {
  * referring file. A `</#id>` heading reference that names a heading in another
  * bundle file becomes a cross-file `[id](/other.md#id)` link; one that resolves
  * nowhere is downgraded to a same-document `#id` anchor. Targets not in the map
- * are left untouched and reported.
+ * are left untouched and reported. Code and raw HTML stay as they are.
  */
 export function rewriteLinks(markdown: string, ctx: LinkContext): LinkRewriteResult {
   const unresolved: string[] = [];
-  let out = markdown.replace(CRV_LINK_RE, (whole, bang: string, href: string, frag = '', title = '') => {
-    const target = resolveTarget(ctx.dir, href);
-    const slug = ctx.crvToSlug.get(target);
-    if (slug) return `${bang}](/${slug}.md${frag}${title})`;
-    unresolved.push(href);
-    return whole;
+  let out = replaceOutsideCode(markdown, LINK_RE, (whole, bang, dest, title = '') => {
+    const href = unescapeDestination(dest);
+    const target = linkTarget(href, ctx);
+    if (target === 'unresolved') unresolved.push(splitDestination(href).path);
+    if (target === null || target === 'unresolved') return whole;
+    return `${bang}](/${encodePath(target.slug)}.md${target.suffix}${title})`;
   });
-  out = out.replace(HEADING_REF_RE, (_whole, id: string) => {
-    const hit = ctx.headingIndex?.get(id);
-    if (hit && hit.slug !== ctx.slug) return `[${hit.id}](/${hit.slug}.md#${hit.id})`;
+  out = replaceOutsideCode(out, HEADING_REF_RE, (_whole, id) => {
+    const hit = ctx.headingIndex?.get(id.normalize('NFC'));
+    if (hit && hit.slug !== ctx.slug) return `[${hit.id}](/${encodePath(hit.slug)}.md#${hit.id})`;
     return `[${id}](#${id})`;
   });
   return { markdown: out, unresolved };
@@ -63,6 +128,11 @@ export function rewriteLinks(markdown: string, ctx: LinkContext): LinkRewriteRes
 // `/path.md`, bare `path.md`, or dot-relative, nested allowed, with optional
 // `#fragment` and `"title"`.
 const MD_LINK_RE = /(!?)\]\((\/?)([^)\s"#]+?\.md)(#[^)\s"]*)?(\s+"[^"]*")?\)/g;
+
+/** The bundle file a `.md` link names, percent-encoded or as written. */
+export function bundleFile(dir: string, file: string, mdPaths: Set<string>): string | undefined {
+  return [decode(file), file].map((path) => resolveTarget(dir, path)).find((path) => mdPaths.has(path));
+}
 
 /**
  * Rewrite OKF `.md` links back to Carve `.crv` links (the inverse of
@@ -76,8 +146,8 @@ const MD_LINK_RE = /(!?)\]\((\/?)([^)\s"#]+?\.md)(#[^)\s"]*)?(\s+"[^"]*")?\)/g;
 export function rewriteLinksToCarve(markdown: string, mdPaths: Set<string>, dir = ''): LinkRewriteResult {
   const unresolved: string[] = [];
   const out = markdown.replace(MD_LINK_RE, (whole, bang: string, rooted: string, file: string, frag = '', title = '') => {
-    const target = rooted ? posix.normalize(file) : resolveTarget(dir, file);
-    if (!mdPaths.has(target)) {
+    const target = bundleFile(rooted ? '' : dir, file, mdPaths);
+    if (target === undefined) {
       unresolved.push(file);
       return whole;
     }
@@ -85,7 +155,7 @@ export function rewriteLinksToCarve(markdown: string, mdPaths: Set<string>, dir 
     // Carve cross-references are relative to the referring file, so a link
     // round-trips to a bare `foo.crv` at the root and a relative `../foo.crv`
     // across directories, regardless of the OKF link's rooted or relative form.
-    const ref = posix.relative(dir, carve) || carve;
+    const ref = encodePath(posix.relative(dir, carve) || carve);
     return `${bang}](${ref}${frag}${title})`;
   });
   return { markdown: out, unresolved };
