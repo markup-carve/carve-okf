@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { splitFrontMatter } from './frontmatter.js';
+import { FrontMatterError, splitFrontMatter } from './frontmatter.js';
 import { RESERVED_FILES } from './import.js';
 import { listMdFiles } from './files.js';
 import { danglingLinks } from './links.js';
@@ -28,7 +28,8 @@ function isReserved(file: string): boolean {
 /**
  * Validate an OKF bundle directory tree.
  *
- * Errors: a concept file missing the required `type` front-matter key; a `.md`
+ * Errors: front matter that cannot be read; a concept file missing the required
+ * `type` front-matter key; a `.md`
  * link or reference definition that resolves to no file in the bundle. Warnings: a missing reserved
  * `index.md` / `log.md`. Reserved files are not required to carry a `type` or
  * to be link targets. Nested directories are supported; a relative link is
@@ -48,10 +49,17 @@ export function validateBundle(okfDir: string): ValidationReport {
   for (const file of files) {
     const dir = posix.dirname(file) === '.' ? '' : posix.dirname(file);
     const src = readFileSync(join(okfDir, file), 'utf8');
-    const { meta, body } = splitFrontMatter(src, 'markdown');
-
-    if (!isReserved(file) && meta.type == null) {
-      issues.push({ severity: 'error', file, code: 'missing-type', message: 'front matter is missing the required `type` key' });
+    let body: string;
+    try {
+      const split = splitFrontMatter(src, 'markdown');
+      body = split.body;
+      if (!isReserved(file) && split.meta.type == null) {
+        issues.push({ severity: 'error', file, code: 'missing-type', message: 'front matter is missing the required `type` key' });
+      }
+    } catch (error) {
+      if (!(error instanceof FrontMatterError)) throw error;
+      body = error.body;
+      issues.push({ severity: 'error', file, code: 'invalid-frontmatter', message: error.message });
     }
 
     for (const target of danglingLinks(body, present, dir)) {

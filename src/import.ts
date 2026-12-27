@@ -3,7 +3,7 @@ import { dirname, join, posix } from 'node:path';
 import yaml from 'js-yaml';
 import { parse, writeWithDiagnostics } from '@markup-carve/carve';
 import { importDocument, type ImportDiagnostic } from '@markup-carve/carve/import';
-import { splitFrontMatter } from './frontmatter.js';
+import { inFile, splitFrontMatter } from './frontmatter.js';
 import { rewriteTreeLinksToCarve } from './links.js';
 import { copyBundleAssets } from './assets.js';
 import { markdownAnchors } from './headings.js';
@@ -50,7 +50,6 @@ function carveFrontMatter(meta: Record<string, unknown>): string {
  * skipped unless `includeReserved`.
  */
 export function importBundle(okfDir: string, outDir: string, opts: ImportOptions = {}): ImportReport {
-  mkdirSync(outDir, { recursive: true });
   const all = listMdFiles(okfDir);
   const files = opts.includeReserved ? all : all.filter((f) => !RESERVED_FILES.has(f));
   const mdPaths = new Set(files);
@@ -58,7 +57,7 @@ export function importBundle(okfDir: string, outDir: string, opts: ImportOptions
   const parsed = files.map((file) => {
     const dir = posix.dirname(file) === '.' ? '' : posix.dirname(file);
     const src = readFileSync(join(okfDir, file), 'utf8');
-    const { meta, body } = splitFrontMatter(src, 'markdown');
+    const { meta, body } = inFile(file, () => splitFrontMatter(src, 'markdown'));
 
     return { file, dir, meta, imported: importDocument(body, { from: 'gfm' }) };
   });
@@ -75,6 +74,7 @@ export function importBundle(okfDir: string, outDir: string, opts: ImportOptions
 
   const concepts: ImportedConcept[] = [];
   const placedAssets = new Set<string>();
+  mkdirSync(outDir, { recursive: true });
   for (const { file, dir, meta, imported } of parsed) {
     const slug = file.slice(0, -'.md'.length);
     const unresolvedLinks = rewriteTreeLinksToCarve(imported.tree, mdPaths, dir, headingId);
