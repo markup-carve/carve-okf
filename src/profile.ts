@@ -208,7 +208,7 @@ export function degradeTree(tree: DocumentNode, profile: OkfProfile): DocumentNo
     ]);
   const boldParagraph = (children: Tree[]): Tree[] => (children.length ? paragraph([{ type: 'strong', children }]) : []);
   const lineInlines = (line: Tree): Tree[] => {
-    const out = inlines(line.children as Tree[]);
+    const out = inlines(line.children as Tree[]).filter((node) => node.type !== 'comment');
     if (out.at(-1)?.type === 'hard_break') out.pop();
     if (out[0]?.type === 'text') out[0] = text(keepIndent(out[0].value as string));
     return out;
@@ -275,14 +275,21 @@ export function degradeTree(tree: DocumentNode, profile: OkfProfile): DocumentNo
     if (caption && isAllowed(profile, caption.type)) copy.caption = copyNode(caption);
     return copy;
   };
-  // A snippet that only uses an empty one is empty too. The engine expands uses 16 deep, so more rounds change nothing.
-  for (let round = 0, found = true; found && round <= 16; round += 1) {
-    found = false;
-    for (const [name, definition] of snippets) {
-      if (emptySnippets.has(name) || inlines(definition.children as Tree[]).length) continue;
-      emptySnippets.add(name);
-      found = true;
+  const users = new Map<unknown, Set<unknown>>();
+  const noteUses = (node: Tree, user: unknown): void => {
+    if (node.type === 'snippet_use') {
+      if (!users.has(node.name)) users.set(node.name, new Set());
+      users.get(node.name)!.add(user);
     }
+    for (const [, list] of childLists(node)) list.forEach((child) => noteUses(child, user));
+  };
+  for (const [name, definition] of snippets) noteUses(definition, name);
+  // A snippet that only uses empty ones is empty too, so each find has its users checked again.
+  const unchecked = [...snippets.keys()];
+  for (let name = unchecked.pop(); name !== undefined; name = unchecked.pop()) {
+    if (emptySnippets.has(name) || inlines(snippets.get(name)!.children as Tree[]).length) continue;
+    emptySnippets.add(name);
+    unchecked.push(...(users.get(name) ?? []));
   }
   const copy = copyNode(tree as unknown as Tree);
   (copy.children as Tree[]).push(...notes);

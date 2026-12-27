@@ -18,6 +18,7 @@ describe('strict mode keeps the readable text', () => {
   it('keeps the explicit breaks and the indentation of a line block', () => {
     expect(strict('::: |\nOne\\\nTwo\\\n:::\n')).toBe('One\\\nTwo\n');
     expect(strict('::: |\nOne\n  Two\n:::\n')).toBe('One\\\n\u00a0\u00a0Two\n');
+    expect(strict('::: |\nOne\\\n{% c %}\n{% c %}  Two\n:::\n')).toBe('One\\\n\\\n\u00a0\u00a0Two\n');
   });
 
   it('keeps the spelling of an abbreviation', () => {
@@ -81,5 +82,7 @@ describe('degradeTree with the strip action', () => {
     expect(strip('{$a}: {{ $b }}\n\n{$b}: {=x=}\n\nA {{ $a }}B\n')).toBe('A B\n');
     expect(strip('{$a}: first\n\n{$a}: {=x=}\n\nA {{ $a }}\n')).toBe('A first\n');
     expect(strip('{$a}: {=x=}\n\n{$a}: first\n\nA {{ $a }}B\n')).toBe('A B\n');
+    const chain = Array.from({ length: 40 }, (_, i) => `{$s${i}}: {{ $s${i + 1} }}\n\n`).join('');
+    expect(strip(`${chain}{$s40}: {=x=}\n\nA {{ $s0 }}B\n`)).toBe('A B\n');
   });
 });
