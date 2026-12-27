@@ -1,3 +1,5 @@
+import { importDocument, ImportInputError } from '@markup-carve/carve/import';
+
 // Diagram fences Carve renders to graphics in HTML but that survive into OKF
 // Markdown as plain code fences: a plain-Markdown consumer will show the source,
 // not the rendered diagram. They are reported, not copied - the content is
@@ -10,69 +12,65 @@ const DIAGRAM_LANGS = new Set([
   'chart', 'vega-lite', 'wavedrom', 'abc',
 ]);
 
-// A container prefix in rendered Markdown: block-quote markers and list-item
-// indentation that can sit in front of a fence (`> ```mermaid`, `  - ` then an
-// indented fence). Stripped before measuring the fence's own indent.
-const CONTAINER_PREFIX = /^(?:[ \t]*>[ \t]?|[ \t]*(?:[-*+]|\d+[.)])[ \t]+)*/;
-
-const CONTAINER_MARKER = /[ \t]*>[ \t]?|[ \t]*(?:[-*+]|\d+[.)])[ \t]+/g;
-
-/** A line with its tabs as spaces, since Markdown measures indentation in columns with a stop every four. */
-function expandTabs(line: string): string {
-  if (!line.includes('\t')) return line;
-  let out = '';
-  for (const char of line) out += char === '\t' ? ' '.repeat(4 - (out.length % 4)) : char;
-  return out;
-}
-
-/** The text of a line inside the container that `prefix` opened, or null when the line is outside it. */
-function insideContainer(line: string, prefix: string): string | null {
-  let rest = line;
-  for (const marker of prefix.match(CONTAINER_MARKER) ?? []) {
-    const start = marker.includes('>') ? /^[ \t]*>[ \t]?/ : new RegExp(`^(?:[ \\t]{${marker.length}}|[ \\t]*$)`);
-    const match = start.exec(rest);
-    if (!match) return null;
-    rest = rest.slice(match[0].length);
-  }
-  return rest;
-}
-
 export interface DiagramFence {
   lang: string;
   line: number;
 }
 
+const FENCE_RE = /^(`{3,}|~{3,})[ \t]*([^\s`]*)/;
+const FENCE_ANYWHERE_RE = /(?:`{3,}|~{3,})[ \t]*([^\s`]*)/;
+
 /**
  * Find diagram fences in rendered Markdown, including fences nested in block
- * quotes and list items. Only opener lines are matched, and a fence is closed
- * inside or by the end of its container, so a language token inside a block body
- * is not double-counted.
+ * quotes and list items. A language token inside a block body is not counted.
  */
 export function findDiagramFences(markdown: string): DiagramFence[] {
-  const found: DiagramFence[] = [];
-  const lines = markdown.split(/\r?\n/).map(expandTabs);
-  let open: { char: string; len: number } | null = null;
-  // The container of the last fence, which a later fence can continue.
-  let container = '';
-  lines.forEach((line, i) => {
-    const text = insideContainer(line, container);
-    if (text === null) {
-      open = null;
-      container = '';
-    } else if (open) {
-      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(text);
-      if (close && close[1][0] === open.char && close[1].length >= open.len) open = null;
-      return;
-    }
-    const inner = text ?? line;
-    const prefix = CONTAINER_PREFIX.exec(inner)?.[0] ?? '';
-    const rest = inner.slice(prefix.length);
-    const m = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)/.exec(rest);
-    if (!m) return;
-    open = { char: m[1][0], len: m[1].length };
-    container += prefix;
-    const lang = m[2].toLowerCase();
-    if (DIAGRAM_LANGS.has(lang)) found.push({ lang, line: i + 1 });
+  const lines = markdown.split(/\r?\n/);
+  const fences = lines.flatMap((text, i) => {
+    const match = FENCE_ANYWHERE_RE.exec(text);
+    return match ? [{ text, line: i + 1, lang: match[1].toLowerCase() }] : [];
   });
+  if (!fences.some((fence) => DIAGRAM_LANGS.has(fence.lang))) return [];
+  let openers: DiagramFence[] = fences;
+  try {
+    openers = fences.every((fence) => FENCE_RE.test(fence.text)) ? unnestedOpeners(fences) : parsedOpeners(markdown);
+  } catch (error) {
+    // Over a limit of the importer, such as its nesting depth: every fence counts.
+    if (!(error instanceof ImportInputError)) throw error;
+  }
+  return openers.filter((fence) => DIAGRAM_LANGS.has(fence.lang)).map(({ lang, line }) => ({ lang, line }));
+}
+
+/** The openers when every fence starts its line, so that none can stand in a list or a quote. */
+function unnestedOpeners(fences: { text: string; line: number }[]): DiagramFence[] {
+  const found: DiagramFence[] = [];
+  let open = '';
+  for (const { text, line } of fences) {
+    const [, marks, info] = FENCE_RE.exec(text)!;
+    if (!open) {
+      // Backticks after the marks make them a code span.
+      if (marks[0] === '`' && text.slice(marks.length).includes('`')) continue;
+      open = marks;
+      found.push({ lang: info.toLowerCase(), line });
+    } else if (marks.startsWith(open) && text.slice(marks.length).trim() === '') open = '';
+  }
+  return found;
+}
+
+/** The openers as the Markdown parser sees them, which knows where a container ends. */
+function parsedOpeners(markdown: string): DiagramFence[] {
+  const bytes = Buffer.from(markdown, 'utf8');
+  const found: DiagramFence[] = [];
+  let line = 1;
+  let at = 0;
+  const starts = (importDocument(markdown, { from: 'gfm', constructs: true }).constructs ?? [])
+    .filter((construct) => construct.construct === 'codeFenced')
+    .map((construct) => construct.range.startOffset)
+    .sort((a, b) => a - b);
+  for (const start of starts) {
+    for (; at < start; at += 1) if (bytes[at] === 0x0a) line += 1;
+    const match = FENCE_RE.exec(bytes.toString('utf8', start, start + 200));
+    if (match) found.push({ lang: match[2].toLowerCase(), line });
+  }
   return found;
 }

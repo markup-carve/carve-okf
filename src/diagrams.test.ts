@@ -58,6 +58,10 @@ describe('findDiagramFences', () => {
     expect(findDiagramFences(`${head}    ~~~mermaid\n    x\n    ~~~\n`)).toEqual([{ lang: 'mermaid', line: 4 }]);
   });
 
+  it('reports a fence in a text the importer refuses', () => {
+    expect(findDiagramFences(`${'- '.repeat(300)}~~~mermaid\n`)).toEqual([{ lang: 'mermaid', line: 1 }]);
+  });
+
   it('measures a tab in columns', () => {
     expect(findDiagramFences('- ~~~~md\n\tcontent\n  ~~~mermaid\n  x\n  ~~~\n  ~~~~\n')).toEqual([]);
   });
