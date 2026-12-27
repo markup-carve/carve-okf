@@ -142,6 +142,39 @@ describe('a second export into the same directory', () => {
     expect(exportBundle(path('in'), path('out'), { assets: false }).removed).toEqual([]);
   });
 
+  it.each(['x&amp;y.png', 'x%20y.png', 'ü y.png'])('keeps the image %s that the export did not copy again', (name) => {
+    const { run, path } = bundle({ 'in/a.crv': `![p](assets/${encodeURIComponent(name)})\n`, [`in/assets/${name}`]: 'pic' });
+    run();
+    expect(exportBundle(path('in'), path('out'), { assets: false }).removed).toEqual([]);
+  });
+
+  it('removes an image whose name only ends the name of another one', () => {
+    const { run, write, remove } = bundle({ 'in/a.crv': '![p](p.png)\n', 'in/p.png': 'pic' });
+    run();
+    write('in/map.png', 'map');
+    write('in/a.crv', '![p](map.png)\n');
+    remove('in/p.png');
+    expect(run()).toEqual(['assets/p.png']);
+  });
+
+  it('keeps an image that a document written through a link shows', () => {
+    const { run, write, path } = bundle({ 'in/a.crv': '![p](p.png)\n', 'in/p.png': 'pic' });
+    run();
+    renameSync(path('out/a.md'), path('a.md'));
+    symlinkSync(path('a.md'), path('out/a.md'));
+    write('in/a.crv', '![p](/assets/p.png)\n');
+    expect(run()).toEqual([]);
+  });
+
+  it('keeps every image when a document of the bundle cannot be read', () => {
+    const { run, remove, path } = bundle(FILES);
+    run();
+    remove('in/sub/b.crv');
+    writeFileSync(path('out/locked.md'), 'x', { mode: 0o000 });
+    const canRead = process.getuid?.() === 0 || process.platform === 'win32';
+    expect(run()).toEqual(canRead ? ['assets/p.png', 'sub/b.md'] : ['sub/b.md']);
+  });
+
   it('keeps the image of an edited document whose source is gone', () => {
     const { run, remove, write } = bundle(FILES);
     run();

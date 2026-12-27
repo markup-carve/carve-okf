@@ -27,6 +27,8 @@ function pathBelow(dir: string, path: string): string | undefined {
 const contentHash = (path: string): string | undefined =>
   attempt(() => createHash('sha256').update(readFileSync(path)).digest('hex'));
 
+const isDocument = (file: string): boolean => file.endsWith('.md');
+
 /** Tells files apart by more than their path, since a file system may ignore case. */
 function identity(path: string): string | undefined {
   const stats = attempt(() => statSync(path, { bigint: true }));
@@ -45,22 +47,35 @@ function readManifest(outDir: string): [string, string][] {
   return files.every(([file, hash]) => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && pathBelow(outDir, resolve(outDir, file)) === file) ? files : [];
 }
 
-/** The Markdown files left in the bundle as one text, in which a file name stands as it is, without escapes. */
-function bundleText(root: string): string {
-  // The log quotes commit messages, which can name any file.
-  const documents = listMdFiles(root).filter((file) => !RESERVED_FILES.has(file));
-  const texts = documents.map((file) => attempt(() => readFileSync(join(root, file), 'utf8')) ?? '');
-  return texts
-    .join('\n')
-    .replace(/(?:%[0-9a-f]{2})+/gi, (escapes) => attempt(() => decodeURIComponent(escapes)) ?? escapes)
-    .replace(/&amp;/g, '&')
-    .replace(/\\/g, '');
+/**
+ * The text of the documents left in the bundle, as written and with its escapes read in each way that
+ * can name a file; undefined when one cannot be read.
+ */
+function documentReadings(root: string, written: string[]): string[] | undefined {
+  return attempt(() => {
+    // The listing skips links, which an export writes through.
+    const files = new Set([...listMdFiles(root), ...written.filter(isDocument)]);
+    // The log quotes commit messages, which can name any file.
+    const text = [...files].filter((file) => !RESERVED_FILES.has(file)).map((file) => readFileSync(join(root, file), 'utf8')).join('\n');
+    const unescaped = [text, text.replace(/\\([!-/:-@[-`{-~])/g, '$1')];
+    const source = [...unescaped, ...unescaped.map((reading) => reading.replace(/&amp;/g, '&'))];
+    const decode = (escapes: string): string => attempt(() => decodeURIComponent(escapes)) ?? escapes;
+    return [...new Set([...source, ...source.map((reading) => reading.replace(/(?:%[0-9a-f]{2})+/gi, decode))])];
+  });
+}
+
+/** Whether `text` holds `name` other than as the end of a longer file name. */
+function names(text: string, name: string): boolean {
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
+    if (!/[\p{L}\p{N}_.-]$/u.test(text.slice(Math.max(0, at - 2), at))) return true;
+  }
+  return false;
 }
 
 /**
  * Removes the files an earlier export wrote and this one did not, and lists the ones of this export.
  * A file stays when it changed since, when it or a folder on its path is a symbolic link, or when it
- * is an image whose name still stands in a Markdown file of the bundle.
+ * is an image whose name still stands in a document of the bundle.
  *
  * @param written Bundle paths this export wrote.
  * @param sources Files this export read; one that lies in the bundle stays.
@@ -82,17 +97,21 @@ export function updateManifest(inDir: string, outDir: string, written: string[],
   const removed: string[] = [];
   const current = new Set(written.map((file) => identity(join(root, file))));
   // Documents first, since a removed one no longer shows its images.
-  const isDocument = (file: string): boolean => file.endsWith('.md');
   const listed = readManifest(root);
-  let text: string | undefined;
+  let readings: string[] | undefined;
+  let isRead = false;
   for (const [file, hash] of [...listed.filter(([name]) => isDocument(name)), ...listed.filter(([name]) => !isDocument(name))]) {
     const path = join(root, file);
     if (files.has(file) || !isPlainFile(path) || attempt(() => realpathSync(dirname(path))) !== dirname(path)) continue;
     const id = identity(path);
     if (current.has(id) || used.has(id) || contentHash(path) !== hash) continue;
-    if (!isDocument(file) && (text ??= bundleText(root)).includes(basename(file))) {
-      files.set(file, hash);
-      continue;
+    if (!isDocument(file)) {
+      if (!isRead) readings = documentReadings(root, written);
+      isRead = true;
+      if (!readings || readings.some((text) => names(text, basename(file)))) {
+        files.set(file, hash);
+        continue;
+      }
     }
     try {
       unlinkSync(path);
