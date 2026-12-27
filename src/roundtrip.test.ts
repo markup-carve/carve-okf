@@ -152,9 +152,11 @@ describe('import destinations', () => {
       'b.md': concept('# Main\n\n## \u{1F680}\n\n## Cafe\u0301\n'),
     });
     expect(read('a.crv')).toBe('[top](b.crv#) [c](b.crv#Caf\u00e9)\n');
+    const two = imported({ 'a.md': concept('[1](b.md#\u01f0) [2](b.md#j\u030c)\n'), 'b.md': concept('# \u01f0\n\n# J\u030c\n') });
+    expect(two.read('a.crv')).toBe('[1](b.crv#\u01f0) [2](b.crv#J\u030c)\n');
   });
 
-  it('keeps a name with a colon from reading as a URL scheme', () => {
+  it.skipIf(process.platform === 'win32')('keeps a name with a colon from reading as a URL scheme', () => {
     const { read } = imported({ 'a.md': concept('![x](./img:fig.png) [y](/c:d.md)\n'), 'c:d.md': concept('x\n'), 'img:fig.png': 'P' });
     expect(read('a.crv')).toBe('![x](./img:fig.png) [y](./c:d.crv)\n');
   });

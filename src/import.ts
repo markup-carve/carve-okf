@@ -65,9 +65,12 @@ export function importBundle(okfDir: string, outDir: string, opts: ImportOptions
   const sources = new Map(parsed.map((p) => [p.file, p.imported.source]));
   const idsByAnchor = new Map<string, Map<string, string>>();
   const headingId = (file: string, anchor: string): string | undefined => {
-    const known = idsByAnchor.get(file) ?? new Map([...markdownAnchors(parse(sources.get(file)!))].map(([id, a]) => [a.normalize('NFC'), id]));
-    idsByAnchor.set(file, known);
-    return known.get(anchor.normalize('NFC'));
+    const known = idsByAnchor.get(file) ?? new Map([...markdownAnchors(parse(sources.get(file)!))].map(([id, a]) => [a, id]));
+    if (!idsByAnchor.has(file)) {
+      for (const [written, id] of [...known]) if (!known.has(written.normalize('NFC'))) known.set(written.normalize('NFC'), id);
+      idsByAnchor.set(file, known);
+    }
+    return known.get(anchor) ?? known.get(anchor.normalize('NFC'));
   };
 
   const concepts: ImportedConcept[] = [];
