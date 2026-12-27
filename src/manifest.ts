@@ -38,7 +38,7 @@ function identity(path: string): string | undefined {
 /** Whether `path` is a file, not a link to one. */
 const isPlainFile = (path: string): boolean => attempt(() => lstatSync(path).isFile()) ?? false;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * The listed files by input. A manifest that is missing or damaged in any place lists nothing, and
@@ -110,10 +110,17 @@ export function updateManifest(inDir: string, outDir: string, written: string[],
   const key = toPosix(relative(root, input));
   const listed = [...(inputs.get(key) ?? [])];
   inputs.delete(key);
-  for (const other of inputs.values()) for (const file of written) other.delete(file);
+  const own = new Set(written.map((file) => identity(join(root, file))));
+  for (const other of inputs.values()) {
+    for (const file of other.keys()) {
+      const id = identity(join(root, file));
+      if (id !== undefined && (own.has(id) || used.has(id))) other.delete(file);
+    }
+  }
 
   const removed: string[] = [];
-  const current = new Set([...written, ...[...inputs.values()].flatMap((other) => [...other.keys()])].map((file) => identity(join(root, file))));
+  const others = [...inputs.values()].flatMap((other) => [...other.keys()]);
+  const current = new Set([...own, ...others.map((file) => identity(join(root, file)))]);
   // Documents first, since a removed one no longer shows its images.
   let readings: string[] | undefined;
   let isRead = false;
@@ -123,7 +130,7 @@ export function updateManifest(inDir: string, outDir: string, written: string[],
     const id = identity(path);
     if (current.has(id) || used.has(id) || contentHash(path) !== hash) continue;
     if (!isDocument(file)) {
-      if (!isRead) readings = documentReadings(root, written);
+      if (!isRead) readings = documentReadings(root, [...written, ...others.filter((file) => attempt(() => lstatSync(join(root, file))) !== undefined)]);
       isRead = true;
       if (!readings || readings.some((text) => names(text, basename(file)))) {
         files.set(file, hash);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { exportBundle } from './bundle.js';
@@ -60,6 +60,7 @@ describe('a second export into the same directory', () => {
     ['of another version', (text: string) => text.replace('"version": 2', '"version": 3')],
     ['holding a value that is no hash', (text: string) => text.replace(/"a\.md": "\w+"/, '"a.md": 1')],
     ['holding a cut hash', (text: string) => text.replace(/"a\.md": "\w+"/, '"a.md": "ab12"')],
+    ['holding a list for another input that is no object', (text: string) => text.replace('"inputs": {', '"inputs": { "../x": [],')],
     ['naming a file outside the bundle', (text: string) => text.replace('"a.md"', '"../a.md"')],
   ])('removes nothing when the manifest is %s', (_, damage) => {
     const { run, remove, manifest, exists } = bundle(FILES);
@@ -265,6 +266,34 @@ describe('exports of two inputs into the same directory', () => {
     write('other/c.crv', 'C\n');
     run('other');
     expect(run('in')).toEqual(['assets/p.png']);
+  });
+
+  it('keeps a file of the other input that a document includes', () => {
+    const { run, remove, exists } = bundle({ 'a/p.crv': 'P\n', 'a/x.crv': 'X\n', 'b/use.crv': '{{ out/p.md }}\n' });
+    run('a', 'b/out');
+    run('b', 'b/out');
+    remove('a/p.crv');
+    expect(run('a', 'b/out')).toEqual([]);
+    expect(exists('b/out/p.md')).toBe(true);
+  });
+
+  it('keeps an image that the other input shows in a document written through a link', () => {
+    const { run, write, remove, path } = bundle({ ...FILES, 'other/x.crv': '![p](/assets/p.png)\n' });
+    run('in');
+    write('x.md', '');
+    symlinkSync(path('x.md'), path('out/x.md'));
+    run('other');
+    remove('in/sub/b.crv');
+    expect(run('in')).toEqual(['sub/b.md']);
+  });
+
+  it('knows the last writer of a file with two names, as where case is ignored', () => {
+    const { run, remove, path } = bundle({ ...TWO, 'in/note.crv': 'N\n', 'other/note2.crv': 'M\n' });
+    run('in');
+    linkSync(path('out/note.md'), path('out/note2.md'));
+    run('other');
+    remove('other/note2.crv');
+    expect(run('other')).toEqual(['note2.md']);
   });
 
   it('knows the inputs again after all folders moved together', () => {
