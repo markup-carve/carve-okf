@@ -1,17 +1,20 @@
 import { realpathSync } from 'node:fs';
-import { posix } from 'node:path';
+import { join, posix } from 'node:path';
 import type { DocumentNode, IncludeResolver } from '@markup-carve/carve';
 import { fileSystemResolver } from '@markup-carve/carve/node';
 import { encodePath, isExternal, splitDestination } from './destinations.js';
 import { withDashedToml } from './frontmatter.js';
 import { childLists, type Tree } from './profile.js';
 
-/** Reads included files below `root`, where TOML front matter counts as front matter, as it does in an entry file. */
-export function includeResolver(root: string): IncludeResolver {
-  const read = fileSystemResolver(realpathSync(root));
+/** Reads included files below `root` and adds their paths to `sources`. TOML front matter counts as front matter, as it does in an entry file. */
+export function includeResolver(root: string, sources: Set<string>): IncludeResolver {
+  const base = realpathSync(root);
+  const read = fileSystemResolver(base);
   return (request) => {
     const answer = read(request);
-    if (!('text' in answer) || request.options.code !== undefined) return answer;
+    if (!('text' in answer)) return answer;
+    sources.add(join(base, answer.id));
+    if (request.options.code !== undefined) return answer;
     try {
       const source = typeof answer.text === 'string' ? answer.text : new TextDecoder('utf-8', { fatal: true }).decode(answer.text);
       return { ...answer, text: withDashedToml(source) };

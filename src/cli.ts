@@ -90,6 +90,8 @@ function runExport(argv: string[]): void {
     for (const a of c.assetsCopied) w(`  - copied asset: ${a}`);
     for (const d of c.diagrams) w(`  - diagram fence (${d.lang}, line ${d.line}): a plain-Markdown consumer shows the source`);
   }
+  if (report.removed.length) w('');
+  for (const file of report.removed) w(`Removed ${file}, which an earlier export wrote`);
   w(`\nWrote ${report.concepts.length} concept file(s) + index.md + log.md${report.logIsStub ? ' (log is a stub)' : ''} to ${positional[1]}/`);
 }
 
