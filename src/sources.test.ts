@@ -43,6 +43,18 @@ describe('Carve front matter', () => {
   });
 });
 
+describe('text and blocks below front matter', () => {
+  it('keeps text that would open a block without the front matter', () => {
+    expect(exported({ 'a.crv': '+++\ntype = "guide"\n+++\n---yaml\nKeep this.\n' }).read('a.md')).toContain('yaml\nKeep this.');
+  });
+
+  it('keeps a later metadata block in the body', () => {
+    const { read } = exported({ 'a.crv': '---\ntype: guide\n---\n\n---yaml\ntitle: [\n---\nBody\n', 'b.crv': 'x\n\n---yaml\ntype: y\n---\n' });
+    expect(read('a.md')).toContain('---\ntitle: [\n---\n\nBody');
+    expect(read('b.md')).toMatch(/^---\ntype: document\n---\n\n---\ntype: y\n---\n/);
+  });
+});
+
 describe('malformed front matter', () => {
   const bad = '---\ntype: [\n---\n\n[x](gone.md)\n';
   const message = 'invalid yaml front matter: unexpected end of the stream within a flow collection';

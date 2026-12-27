@@ -99,12 +99,20 @@ export function splitFrontMatter(source: string, from: FrontMatterSource = 'carv
   return { meta: {}, format: 'none', body: source };
 }
 
+/** The source with a leading `+++` block as an empty `---toml` block, which the engine reads as front matter. */
+export function withDashedToml(source: string): string {
+  return source.replace(TOML_RE, (block) => {
+    const lines = block.replace(/\n$/, '').split('\n').length;
+    return `---toml${'\n'.repeat(lines - 1)}---${block.endsWith('\n') ? '\n' : ''}`;
+  });
+}
+
 /** Parses a whole Carve source, since a `---` that is text would open front matter in a body parsed on its own. */
 export function parseCarve(source: string, options: ParseOptions = {}): Omit<SplitFrontMatter, 'body'> & { tree: DocumentNode } {
-  const tomlMatch = source.match(TOML_RE);
-  const tree = parse(tomlMatch ? `\n${source.slice(tomlMatch[0].length)}` : source, options);
-  const block = tree.children.find((node): node is FrontmatterNode => node.type === 'frontmatter');
-  tree.children = tree.children.filter((node) => node.type !== 'frontmatter');
-  if (tomlMatch) return { ...readMeta('toml', tomlMatch[1], ''), tree };
-  return block ? { ...readMeta(block.format, block.value, ''), tree } : { meta: {}, format: 'none', tree };
+  const toml = TOML_RE.exec(source)?.[1];
+  const tree = parse(withDashedToml(source), options);
+  // Only a block at the start is the document's own; a later one stays in the body.
+  if (tree.children[0]?.type !== 'frontmatter') return { meta: {}, format: 'none', tree };
+  const block = tree.children.shift() as FrontmatterNode;
+  return { ...readMeta(block.format, toml ?? block.value, ''), tree };
 }
