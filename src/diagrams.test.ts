@@ -62,6 +62,14 @@ describe('findDiagramFences', () => {
     expect(findDiagramFences(`${'- '.repeat(300)}~~~mermaid\n`)).toEqual([{ lang: 'mermaid', line: 1 }]);
   });
 
+  it.each([
+    ['\uFEFF# T\n\n> ~~~mermaid\n> x\n> ~~~\n', [3]],
+    [`> ${'~'.repeat(300)}mermaid\n`, [1]],
+    ['~~~md\n~~~\u00a0\n~~~mermaid\n~~~\n', []],
+  ])('agrees with the parser on %j', (md, lines) => {
+    expect(findDiagramFences(md).map((fence) => fence.line)).toEqual(lines);
+  });
+
   it('measures a tab in columns', () => {
     expect(findDiagramFences('- ~~~~md\n\tcontent\n  ~~~mermaid\n  x\n  ~~~\n  ~~~~\n')).toEqual([]);
   });

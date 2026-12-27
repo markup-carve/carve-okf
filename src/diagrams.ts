@@ -24,7 +24,8 @@ const FENCE_ANYWHERE_RE = /(?:`{3,}|~{3,})[ \t]*([^\s`]*)/;
  * Find diagram fences in rendered Markdown, including fences nested in block
  * quotes and list items. A language token inside a block body is not counted.
  */
-export function findDiagramFences(markdown: string): DiagramFence[] {
+export function findDiagramFences(source: string): DiagramFence[] {
+  const markdown = source.replace(/^\uFEFF/, '');
   const lines = markdown.split(/\r?\n/);
   const fences = lines.flatMap((text, i) => {
     const match = FENCE_ANYWHERE_RE.exec(text);
@@ -33,7 +34,7 @@ export function findDiagramFences(markdown: string): DiagramFence[] {
   if (!fences.some((fence) => DIAGRAM_LANGS.has(fence.lang))) return [];
   let openers: DiagramFence[] = fences;
   try {
-    openers = fences.every((fence) => FENCE_RE.test(fence.text)) ? unnestedOpeners(fences) : parsedOpeners(markdown);
+    openers = fences.every((fence) => FENCE_RE.test(fence.text)) ? unnestedOpeners(fences) : parsedOpeners(markdown, fences);
   } catch (error) {
     // Over a limit of the importer, such as its nesting depth: every fence counts.
     if (!(error instanceof ImportInputError)) throw error;
@@ -52,15 +53,15 @@ function unnestedOpeners(fences: { text: string; line: number }[]): DiagramFence
       if (marks[0] === '`' && text.slice(marks.length).includes('`')) continue;
       open = marks;
       found.push({ lang: info.toLowerCase(), line });
-    } else if (marks.startsWith(open) && text.slice(marks.length).trim() === '') open = '';
+    } else if (marks.startsWith(open) && /^[ \t]*$/.test(text.slice(marks.length))) open = '';
   }
   return found;
 }
 
 /** The openers as the Markdown parser sees them, which knows where a container ends. */
-function parsedOpeners(markdown: string): DiagramFence[] {
+function parsedOpeners(markdown: string, fences: DiagramFence[]): DiagramFence[] {
   const bytes = Buffer.from(markdown, 'utf8');
-  const found: DiagramFence[] = [];
+  const openerLines = new Set<number>();
   let line = 1;
   let at = 0;
   const starts = (importDocument(markdown, { from: 'gfm', constructs: true }).constructs ?? [])
@@ -69,8 +70,7 @@ function parsedOpeners(markdown: string): DiagramFence[] {
     .sort((a, b) => a - b);
   for (const start of starts) {
     for (; at < start; at += 1) if (bytes[at] === 0x0a) line += 1;
-    const match = FENCE_RE.exec(bytes.toString('utf8', start, start + 200));
-    if (match) found.push({ lang: match[2].toLowerCase(), line });
+    openerLines.add(line);
   }
-  return found;
+  return fences.filter((fence) => openerLines.has(fence.line));
 }
