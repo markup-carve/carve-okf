@@ -71,6 +71,8 @@ interface Parsed {
   dir: string;
   meta: Record<string, unknown>;
   format: FrontMatterFormat;
+  /** The ids of the headings that stand in the file itself, not in one it includes. */
+  ownHeadings: Set<string>;
   /** The tree the Markdown is written from, degraded in strict mode. */
   tree: DocumentNode;
   violations: PortabilityViolation[];
@@ -98,13 +100,15 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
     const src = readFileSync(join(inDir, file), 'utf8');
     const dir = posix.dirname(file) === '.' ? '' : posix.dirname(file);
     const { meta, format, tree } = inFile(file, () => parseCarve(src, { includes: { resolver, file } }));
+    // Read before the merge, which moves footnotes out of the included files.
+    const ownHeadings = new Set(treeHeadingIds(tree, false));
     mergeIncludes(tree, dir);
-    return { file, slug, dir, meta, format, ...prepareTree(tree, opts) };
+    return { file, slug, dir, meta, format, ownHeadings, ...prepareTree(tree, opts) };
   });
   const crvToSlug = new Map(parsed.map((p) => [p.file, p.slug]));
   // A file's own heading wins over a copy that another file includes.
   const headingIndex = buildHeadingIndex([
-    ...parsed.map((p) => ({ slug: p.slug, ids: treeHeadingIds(p.tree, false) })),
+    ...parsed.map((p) => ({ slug: p.slug, ids: treeHeadingIds(p.tree).filter((id) => p.ownHeadings.has(id)) })),
     ...parsed.map((p) => ({ slug: p.slug, ids: treeHeadingIds(p.tree) })),
   ]);
   const trees = new Map(parsed.map((p) => [p.slug, p.tree]));
