@@ -44,21 +44,31 @@ output, preserving subdirectory structure, alongside a generated `index.md` and
 `log.md`. The export stops before it writes a file when front matter cannot be read, or
 when the input root holds an `index.crv` or `log.crv`, which those two would overwrite.
 
-A second export into the same output directory removes what the first one wrote and
-the input no longer gives, such as the Markdown of a deleted document or an image
-no document shows any more. The report names each removed file. For this the export
-lists its files, with a hash of each, in `.carve-okf.json` in the output directory;
-keep it with the bundle. These files stay:
+A second export of an input directory into the same output directory removes what the
+first one wrote and the input no longer gives, such as the Markdown of a deleted
+document or an image no document shows any more. The report names each removed file.
+For this the export lists its files by input directory, with a hash of each, in `.carve-okf.json` in the
+output directory; keep it with the bundle. These files stay:
 
-- a file that is not listed, or that changed since the export wrote it
+- a file that is not listed for this input directory, or that changed since the export
+  wrote it
 - a symbolic link and everything behind one
 - a file that a document includes, and an image whose name still stands in a Markdown
   file of the bundle
-- all files when `.carve-okf.json` is missing or damaged, as in a bundle of an older
+- a document whose source still exists, as in a linked folder, which the export does
+  not read
+- all files when the input directory holds no document, or when another export into the
+  same output directory ended meanwhile; the next export then removes what is left over
+- all files when `.carve-okf.json` is missing or damaged, or comes from an older
   version, or when the output directory is the input directory or contains it
 
-Empty directories stay as well. Give each input directory its own output directory,
-since an export removes the files of the one before.
+An export that fails removes nothing. It also fails where a directory of the bundle
+stands in the place of a new file, or the reverse; delete that one first. Empty
+directories stay. Several input directories can share an output
+directory. A file that two of them write belongs to the one exported last, and
+`index.md` and `log.md` describe that one. Input directories are told apart by their
+path relative to the output directory, so after you rename or move one of them alone,
+the files of its old path stay until you delete them.
 
 `import` copies the bundle images a document shows to the same path in the output
 and writes their destinations relative to the document. A local image the bundle

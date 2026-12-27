@@ -1,13 +1,14 @@
-import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { listMdFiles, toPosix } from './files.js';
 import { RESERVED_FILES } from './import.js';
+import { withLock } from './lock.js';
 
-/** Lists the files an export wrote, each with a hash of its content, in the root of the bundle. */
+/** Lists the files the exports of each input wrote, with a hash of their content, in the root of the bundle. */
 export const MANIFEST_FILE = '.carve-okf.json';
 
-const VERSION = 1;
+const VERSION = 2;
 
 /** The result of `read`; undefined where the file system refuses. */
 function attempt<T>(read: () => T): T | undefined {
@@ -24,8 +25,9 @@ function pathBelow(dir: string, path: string): string | undefined {
   return below === '' || below === '..' || below.startsWith('../') || isAbsolute(below) ? undefined : below;
 }
 
+/** Undefined also for a pipe or a device, whose reading may never end. */
 const contentHash = (path: string): string | undefined =>
-  attempt(() => createHash('sha256').update(readFileSync(path)).digest('hex'));
+  attempt(() => (statSync(path).isFile() ? createHash('sha256').update(readFileSync(path)).digest('hex') : undefined));
 
 const isDocument = (file: string): boolean => file.endsWith('.md');
 
@@ -35,16 +37,53 @@ function identity(path: string): string | undefined {
   return stats && `${stats.dev}:${stats.ino}`;
 }
 
+/** Changes with every write to the file, whatever the content. */
+function stamp(path: string): string | undefined {
+  const stats = attempt(() => lstatSync(path, { bigint: true }));
+  return stats && `${stats.dev}:${stats.ino}:${stats.ctimeNs}`;
+}
+
 /** Whether `path` is a file, not a link to one. */
 const isPlainFile = (path: string): boolean => attempt(() => lstatSync(path).isFile()) ?? false;
 
-/** A manifest that is missing or damaged in any place lists nothing, so nothing is removed. */
-function readManifest(outDir: string): [string, string][] {
+const isLink = (path: string): boolean => attempt(() => lstatSync(path).isSymbolicLink()) ?? false;
+
+/** False only where `file` is known to be no file below `dir`, not where it cannot be looked at or a link leads nowhere. */
+function mayExist(dir: string, file: string): boolean {
+  try {
+    return statSync(join(dir, file)).isFile();
+  } catch (error) {
+    if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return true;
+    const parts = file.split('/');
+    return parts.map((_, i) => join(dir, ...parts.slice(0, i + 1))).some((path) => isLink(path) && attempt(() => statSync(path)) === undefined);
+  }
+}
+
+/** False only for what is known to be no file, such as a directory or a pipe, not for what cannot be looked at. */
+const mayBeFile = (path: string): boolean => attempt(() => statSync(path).isFile()) ?? stamp(path) !== undefined;
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function manifestText(outDir: string): string | undefined {
   const path = join(outDir, MANIFEST_FILE);
-  const stored = isPlainFile(path) ? attempt(() => JSON.parse(readFileSync(path, 'utf8')) as { version?: unknown; files?: unknown } | null) : null;
-  if (stored?.version !== VERSION || typeof stored.files !== 'object' || stored.files === null) return [];
-  const files = Object.entries(stored.files);
-  return files.every(([file, hash]) => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && pathBelow(outDir, resolve(outDir, file)) === file) ? files : [];
+  return isPlainFile(path) ? attempt(() => readFileSync(path, 'utf8')) : undefined;
+}
+
+/**
+ * The listed files by input. A manifest that is missing or damaged in any place lists nothing, and
+ * neither does one of version 1, which does not tell the inputs apart, so nothing is removed.
+ */
+function readManifest(outDir: string): Map<string, Map<string, string>> {
+  const text = manifestText(outDir);
+  const stored = attempt(() => JSON.parse(text ?? '') as unknown);
+  const inputs = new Map<string, Map<string, string>>();
+  if (!isRecord(stored) || stored.version !== VERSION || !isRecord(stored.inputs)) return inputs;
+  for (const [input, listed] of Object.entries(stored.inputs)) {
+    const files = isRecord(listed) ? Object.entries(listed) : undefined;
+    if (!files?.every(([file, hash]) => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && pathBelow(outDir, resolve(outDir, file)) === file)) return new Map();
+    inputs.set(input, new Map(files as [string, string][]));
+  }
+  return inputs;
 }
 
 /**
@@ -73,59 +112,136 @@ function names(text: string, name: string): boolean {
   return false;
 }
 
-/**
- * Removes the files an earlier export wrote and this one did not, and lists the ones of this export.
- * A file stays when it changed since, when it or a folder on its path is a symbolic link, or when it
- * is an image whose name still stands in a document of the bundle.
- *
- * @param written Bundle paths this export wrote.
- * @param sources Files this export read; one that lies in the bundle stays.
- * @returns The bundle paths of the removed files.
- */
-export function updateManifest(inDir: string, outDir: string, written: string[], sources: Iterable<string>): string[] {
-  const root = realpathSync(outDir);
-  const input = realpathSync(inDir);
-  // Exported into the input folder or one above it, a Markdown file may be the only copy left of its source.
-  if (input === root || pathBelow(root, input) !== undefined) return [];
+/** Where the bundle and the input are; `key` leads from one to the other, so that both can move together. */
+interface Place {
+  root: string;
+  input: string;
+  key: string;
+}
 
-  const used = new Set([...sources].map(identity));
-  const files = new Map<string, string>();
-  for (const file of [...written].sort()) {
-    const hash = used.has(identity(join(root, file))) ? undefined : contentHash(join(root, file));
-    if (hash !== undefined) files.set(file, hash);
+function locate(inDir: string, outDir: string): Place | undefined {
+  const root = attempt(() => realpathSync(outDir));
+  const input = attempt(() => realpathSync(inDir));
+  // Exported into the input folder or one above it, a Markdown file may be the only copy left of its source.
+  if (root === undefined || input === undefined || input === root || pathBelow(root, input) !== undefined) return undefined;
+  return { root, input, key: toPosix(relative(root, input)) };
+}
+
+/** The files of a bundle that earlier exports of one input wrote. Create it before the export reads its input. */
+export class BundleFiles {
+  /** The state at the start of the export; a file written since then belongs to an export that ran beside this one. */
+  private readonly stamps = new Map<string, string | undefined>();
+  private readonly listed: Map<string, string>;
+  private readonly text: string | undefined;
+
+  constructor(
+    private readonly inDir: string,
+    private readonly outDir: string,
+  ) {
+    const place = locate(inDir, outDir);
+    this.text = place && manifestText(place.root);
+    const inputs = place ? readManifest(place.root) : new Map<string, Map<string, string>>();
+    this.listed = inputs.get(place?.key ?? '') ?? new Map();
+    if (place) for (const file of this.listed.keys()) this.stamps.set(file, stamp(join(place.root, file)));
   }
 
-  const removed: string[] = [];
-  const current = new Set(written.map((file) => identity(join(root, file))));
-  // Documents first, since a removed one no longer shows its images.
-  const listed = readManifest(root);
-  let readings: string[] | undefined;
-  let isRead = false;
-  for (const [file, hash] of [...listed.filter(([name]) => isDocument(name)), ...listed.filter(([name]) => !isDocument(name))]) {
+  /** Whether an earlier export wrote the file and nothing changed it, also not during this export. */
+  private isUnchanged(root: string, file: string, hash: string): boolean {
     const path = join(root, file);
-    if (files.has(file) || !isPlainFile(path) || attempt(() => realpathSync(dirname(path))) !== dirname(path)) continue;
-    const id = identity(path);
-    if (current.has(id) || used.has(id) || contentHash(path) !== hash) continue;
-    if (!isDocument(file)) {
-      if (!isRead) readings = documentReadings(root, written);
-      isRead = true;
-      if (!readings || readings.some((text) => names(text, basename(file)))) {
+    const before = this.stamps.get(file);
+    return before !== undefined && before === stamp(path) && isPlainFile(path) && attempt(() => realpathSync(dirname(path))) === dirname(path) && contentHash(path) === hash;
+  }
+
+  /**
+   * Removes the files an earlier export of the same input wrote and this one did not, and lists the
+   * ones of this export. A file that several inputs write belongs to the last one. A file stays when
+   * it changed since, when it or a folder on its path is a symbolic link, when its source still
+   * exists, or when it is an image whose name still stands in a document of the bundle. An export
+   * without any document removes nothing, since its input is more likely wrong than empty, and
+   * neither does one during which another export changed the list.
+   *
+   * @param written Bundle paths this export wrote.
+   * @param sources Files this export read; one that lies in the bundle stays.
+   * @returns The bundle paths of the removed files.
+   */
+  finish(written: string[], sources: Iterable<string>): string[] {
+    const place = locate(this.inDir, this.outDir);
+    if (!place) return [];
+    return withLock(join(place.root, `${MANIFEST_FILE}.lock`), () => this.update(place, written, sources));
+  }
+
+  private update({ root, input, key }: Place, written: string[], sources: Iterable<string>): string[] {
+    const used = new Set([...sources].map(identity));
+    const files = new Map<string, string>();
+    for (const file of [...written].sort()) {
+      const hash = used.has(identity(join(root, file))) ? undefined : contentHash(join(root, file));
+      if (hash !== undefined) files.set(file, hash);
+    }
+
+    // Read again, since another export may have ended in the meantime.
+    const inputs = readManifest(root);
+    const listed = [...(inputs.get(key) ?? [])];
+    inputs.delete(key);
+    const writtenPaths = new Set(written);
+    const own = new Set(written.map((file) => identity(join(root, file))));
+    for (const other of inputs.values()) {
+      for (const file of other.keys()) {
+        const id = identity(join(root, file));
+        // A link stays listed, since it still leads to the file.
+        if (writtenPaths.has(file) || (id !== undefined && isPlainFile(join(root, file)) && (own.has(id) || used.has(id)))) other.delete(file);
+      }
+    }
+
+    const removed: string[] = [];
+    const others = [...inputs.values()].flatMap((other) => [...other.keys()]);
+    const current = new Set([...own, ...others.map((file) => identity(join(root, file)))]);
+    const linked = new Set(others.filter((file) => !isPlainFile(join(root, file))).map((file) => identity(join(root, file))));
+    const isKept = manifestText(root) !== this.text || written.every((file) => RESERVED_FILES.has(file));
+    // Documents first, since a removed one no longer shows its images.
+    let readings: string[] | undefined;
+    let isRead = false;
+    for (const [file, hash] of [...listed.filter(([name]) => isDocument(name)), ...listed.filter(([name]) => !isDocument(name))]) {
+      const path = join(root, file);
+      if (files.has(file)) continue;
+      const id = identity(path);
+      if (own.has(id) || used.has(id)) continue;
+      const now = contentHash(path);
+      // One that cannot be read now stays listed, so that a later export can tell.
+      if (now === undefined && isPlainFile(path)) files.set(file, hash);
+      if (now !== hash) continue;
+      if (isKept || linked.has(id) || !this.isUnchanged(root, file, hash) || (isDocument(file) && mayExist(input, file.replace(/\.md$/, '.crv')))) {
         files.set(file, hash);
         continue;
       }
+      if (current.has(id)) continue;
+      if (!isDocument(file)) {
+        if (!isRead) readings = documentReadings(root, [...written, ...others, ...listed.map(([name]) => name).filter(isDocument)].filter((name) => mayBeFile(join(root, name))));
+        isRead = true;
+        if (!readings || readings.some((text) => names(text, basename(file)))) {
+          files.set(file, hash);
+          continue;
+        }
+      }
+      try {
+        // Another export writes its files before it waits for the lock.
+        if (stamp(path) !== this.stamps.get(file)) continue;
+        unlinkSync(path);
+        removed.push(file);
+      } catch {
+        // Still listed, so the next export tries again.
+        files.set(file, hash);
+      }
     }
-    try {
-      unlinkSync(path);
-      removed.push(file);
-    } catch {
-      // Still listed, so the next export tries again.
-      files.set(file, hash);
-    }
-  }
 
-  const path = join(root, MANIFEST_FILE);
-  if (isPlainFile(path) || attempt(() => lstatSync(path)) === undefined) {
-    writeFileSync(path, `${JSON.stringify({ version: VERSION, files: Object.fromEntries(files) }, null, 2)}\n`, 'utf8');
+    const path = join(root, MANIFEST_FILE);
+    if (isPlainFile(path) || stamp(path) === undefined) {
+      const stored = [...inputs.set(key, files)].filter(([, listing]) => listing.size > 0).sort(([a], [b]) => (a < b ? -1 : 1));
+      const byInput = Object.fromEntries(stored.map(([name, listing]) => [name, Object.fromEntries(listing)]));
+      // Replaced as a whole, so that no other export reads half of it.
+      const temporary = `${path}.${randomUUID()}.tmp`;
+      writeFileSync(temporary, `${JSON.stringify({ version: VERSION, inputs: byInput }, null, 2)}\n`, 'utf8');
+      renameSync(temporary, path);
+    }
+    return removed.sort();
   }
-  return removed.sort();
 }
