@@ -57,7 +57,8 @@ function documentReadings(root: string, written: string[]): string[] | undefined
     const files = new Set([...listMdFiles(root), ...written.filter(isDocument)]);
     // The log quotes commit messages, which can name any file.
     const text = [...files].filter((file) => !RESERVED_FILES.has(file)).map((file) => readFileSync(join(root, file), 'utf8')).join('\n');
-    const unescaped = [text, text.replace(/\\([ -/:-@[-`{-~])/g, '$1')];
+    // CSS escapes a space, too; in Markdown the backslash before one is part of the name.
+    const unescaped = [text, text.replace(/\\([!-/:-@[-`{-~])/g, '$1'), text.replace(/\\([ -/:-@[-`{-~])/g, '$1')];
     const source = [...unescaped, ...unescaped.map((reading) => reading.replace(/&amp;/g, '&'))];
     const decode = (escapes: string): string => attempt(() => decodeURIComponent(escapes)) ?? escapes;
     return [...new Set([...source, ...source.map((reading) => reading.replace(/(?:%[0-9a-f]{2})+/gi, decode))])];

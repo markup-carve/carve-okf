@@ -175,6 +175,15 @@ describe('a second export into the same directory', () => {
     expect(run()).toEqual(canRead ? ['assets/p.png', 'sub/b.md'] : ['sub/b.md']);
   });
 
+  it.skipIf(process.platform === 'win32')('keeps an image whose name holds a backslash', () => {
+    const { run, write, remove } = bundle({ 'in/a.crv': '![p](p%5C%20q%281%29.png)\n', 'in/p\\ q(1).png': 'pic' });
+    run();
+    write('out/a.md', '![p](</assets/p\\ q\\(1\\).png>)\n');
+    remove('in/a.crv');
+    write('in/b.crv', 'x\n');
+    expect(run()).toEqual([]);
+  });
+
   it('keeps the image of an edited document whose source is gone', () => {
     const { run, remove, write } = bundle(FILES);
     run();
