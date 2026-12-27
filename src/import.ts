@@ -60,7 +60,12 @@ export function importBundle(okfDir: string, outDir: string, opts: ImportOptions
     const src = readFileSync(join(okfDir, file), 'utf8');
     const { meta, body } = inFile(file, () => splitFrontMatter(src, 'markdown'));
 
-    return { file, dir, meta, imported: importDocument(asBody(body), { from: 'gfm' }) };
+    const text = asBody(body);
+    const imported = importDocument(text, { from: 'gfm' });
+    if (text !== body) {
+      for (const diagnostic of imported.diagnostics) if (diagnostic.sourceLine) diagnostic.sourceLine -= 1;
+    }
+    return { file, dir, meta, imported };
   });
   const sources = new Map(parsed.map((p) => [p.file, p.imported.source]));
   const idsByAnchor = new Map<string, Map<string, string>>();

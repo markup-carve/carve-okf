@@ -81,10 +81,11 @@ function matchDashBlock(source: string, from: FrontMatterSource): DashBlock | nu
 /** The text of a front matter node, with the NUL characters the engine replaced, so that the format can refuse them. */
 function blockContent(node: FrontmatterNode, source: string): string {
   if (!source.includes('\0')) return node.value;
-  // The block ends with its closing fence, and the lines of the value stand right above it.
-  const lines = Buffer.from(source, 'utf8').toString('utf8', 0, node.pos?.endOffset).trimEnd().split('\n');
-  const written = lines.slice(-node.value.split('\n').length, -1).join('\n');
-  return written.includes('\0') ? written : node.value;
+  const text = source.replace(/\r\n?/g, '\n');
+  const seen = text.replaceAll('\0', '\uFFFD');
+  const value = node.value.replace(/\n$/, '');
+  const start = seen.indexOf(value, seen.search(/^\uFEFF?---/m));
+  return start === -1 ? node.value : text.slice(start, start + value.length) + node.value.slice(value.length);
 }
 
 /** Front matter below blank or attribute lines, which only the engine tells from body text. */

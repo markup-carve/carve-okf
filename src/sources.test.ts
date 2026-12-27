@@ -73,6 +73,11 @@ describe('a Markdown body that starts with a thematic break', () => {
     expect(readFileSync(join(out, 'a.crv'), 'utf8')).not.toContain('\n---\nk:');
   });
 
+  it('keeps the line numbers of import diagnostics', () => {
+    const { src, out } = writeTree({ 'a.md': '---\ntype: g\n---\n---\n\n```js {x=1}\na\n```\n' });
+    expect(importBundle(src, out).concepts[0].diagnostics.map((d) => d.sourceLine)).toEqual([1, 3, 3]);
+  });
+
   it('keeps its code when links are rewritten', () => {
     const text = '---\n\nk: v\n\n`[b](b.md)` [b](b.md)\n\n---\n';
     expect(rewriteLinksToCarve(text, new Set(['b.md'])).markdown).toBe('---\n\nk: v\n\n`[b](b.md)` [b](b.crv)\n\n---\n');
@@ -90,8 +95,14 @@ describe('malformed front matter', () => {
     expect(validateBundle(src).issues[0].message).toContain(message);
   });
 
-  it.each(['', '{#m}\n'])('refuses a NUL character below %j', (head) => {
-    const { src, out } = writeTree({ 'a.crv': `${head}---json\n{"type":"a\0b"}\n---\n` });
+  it.each([
+    '---json\n{"type":"a\0b"}\n---\n',
+    '{#m}\n---json\n{"type":"a\0b"}\n---\n',
+    '---json\n{"type":"a\0b"}\n',
+    '---json\n{"type":"a\0b"}',
+    '---json\r\n{"type":"a\0b"}\r\n---\r\n',
+  ])('refuses a NUL character in %j', (source) => {
+    const { src, out } = writeTree({ 'a.crv': source });
     expect(() => exportBundle(src, out)).toThrow('a.crv: invalid json front matter');
   });
 
