@@ -3,7 +3,7 @@ import { join, posix } from 'node:path';
 import { splitFrontMatter } from './frontmatter.js';
 import { RESERVED_FILES } from './import.js';
 import { listMdFiles } from './files.js';
-import { bundleFile } from './links.js';
+import { danglingLinks } from './links.js';
 
 export type IssueSeverity = 'error' | 'warning';
 
@@ -21,10 +21,6 @@ export interface ValidationReport {
   ok: boolean;
 }
 
-// A Markdown link/image destination pointing at a bundle `.md` file (rooted,
-// bare, dot-relative, or nested).
-const MD_LINK_RE = /!?\]\((\/?)([^)\s"#]+?\.md)(#[^)\s"]*)?(\s+"[^"]*")?\)/g;
-
 function isReserved(file: string): boolean {
   return RESERVED_FILES.has(file);
 }
@@ -33,7 +29,7 @@ function isReserved(file: string): boolean {
  * Validate an OKF bundle directory tree.
  *
  * Errors: a concept file missing the required `type` front-matter key; a `.md`
- * link that resolves to no file in the bundle. Warnings: a missing reserved
+ * link or reference definition that resolves to no file in the bundle. Warnings: a missing reserved
  * `index.md` / `log.md`. Reserved files are not required to carry a `type` or
  * to be link targets. Nested directories are supported; a relative link is
  * resolved against the referring file's directory.
@@ -58,11 +54,8 @@ export function validateBundle(okfDir: string): ValidationReport {
       issues.push({ severity: 'error', file, code: 'missing-type', message: 'front matter is missing the required `type` key' });
     }
 
-    for (const m of body.matchAll(MD_LINK_RE)) {
-      const raw = m[2];
-      if (bundleFile(m[1] ? '' : dir, raw, present) === undefined) {
-        issues.push({ severity: 'error', file, code: 'dangling-link', message: `link target ${raw} is not in the bundle` });
-      }
+    for (const target of danglingLinks(body, present, dir)) {
+      issues.push({ severity: 'error', file, code: 'dangling-link', message: `link target ${target} is not in the bundle` });
     }
   }
 

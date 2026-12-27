@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import { importDocument } from '@markup-carve/carve/import';
 
 /** A link or image destination in inline Markdown: `<...>`, or a run without spaces whose parentheses pair or are escaped. */
@@ -15,7 +16,7 @@ export function unescapeDestination(raw: string): string {
   return raw.replace(/^<(.*)>$/, '$1').replace(/\\([!-/:-@[-`{-~])/g, '$1');
 }
 
-export function decode(path: string): string {
+function decode(path: string): string {
   try {
     return decodeURIComponent(path);
   } catch {
@@ -32,7 +33,8 @@ export function splitDestination(href: string): { path: string; suffix: string }
 /** A `?query#fragment` with the fragment `replace` gives for the decoded one; unchanged when it gives none. */
 export function replaceFragment(suffix: string, replace: (fragment: string) => string | undefined): string {
   const hash = suffix.indexOf('#');
-  const fragment = hash < 0 ? undefined : replace(decode(suffix.slice(hash + 1)));
+  const written = hash < 0 ? '' : suffix.slice(hash + 1);
+  const fragment = written ? replace(decode(written)) : undefined;
   return fragment === undefined ? suffix : `${suffix.slice(0, hash)}#${fragment}`;
 }
 
@@ -62,8 +64,19 @@ export function encodePath(path: string): string {
     .replace(/[%#?\s()<>\\"`]|&(?=#?\w+;)/g, (c) => (c === '(' ? '%28' : c === ')' ? '%29' : encodeURIComponent(c)));
 }
 
+/** The destination that names the bundle path `target` from the directory `dir`; never one that reads as a URL scheme. */
+export function relativeDestination(dir: string, target: string): string {
+  const path = encodePath(posix.relative(dir, target));
+  return isExternal(path) ? `./${path}` : path;
+}
+
+/** Percent-encodes the characters of a whole destination that end it in Markdown source. */
+export function encodeSpecial(href: string): string {
+  return href.replace(/[\s()<>\\]/g, (c) => (c === '(' ? '%28' : c === ')' ? '%29' : encodeURIComponent(c)));
+}
+
 const LITERAL_CONSTRUCTS = new Set(['codeText', 'codeFenced', 'codeIndented', 'htmlFlow', 'htmlText']);
-const MAY_HOLD_LITERAL_RE = /`|~~~|^(?: {4}|\t)|<[a-z!?/]/im;
+const MAY_HOLD_LITERAL_RE = /`|~~~| {4}|\t|<[a-z!?/]/i;
 
 /** Like `String.replace` with a global pattern, but leaves matches inside Markdown code and raw HTML as they are. */
 export function replaceOutsideCode(markdown: string, re: RegExp, replacer: (...args: string[]) => string): string {

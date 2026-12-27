@@ -40,6 +40,11 @@ Export options:
 output, preserving subdirectory structure, alongside a generated `index.md` and
 `log.md`.
 
+`import` copies the bundle images a document shows to the same path in the output
+and writes their destinations relative to the document. A local image the bundle
+does not hold is reported. `validate` reads links, images and reference
+definitions as Markdown does, so code and external URLs are not checked.
+
 ## Library
 
 ```javascript
