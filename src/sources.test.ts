@@ -63,8 +63,8 @@ describe('a NUL character outside front matter', () => {
   });
 
   it('changes nothing in it', () => {
-    const { read } = exported({ 'a.crv': '{title="a\0b"}\n---json\n{"type":"a\uFFFDb"}\n---\nx\n' });
-    expect(read('a.md')).toContain('type: a\uFFFDb\n');
+    const { read } = exported({ 'a.crv': '{title="a\0b"}\n---json\n{"type":"a\uFFFD\uFDD0b"}\n---\nx\n' });
+    expect(read('a.md')).toContain('type: a\uFFFD\uFDD0b\n');
   });
 });
 

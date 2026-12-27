@@ -81,9 +81,10 @@ function matchDashBlock(source: string, from: FrontMatterSource): DashBlock | nu
 /** The text of a front matter node with its NUL characters, which the engine replaces, so that the format can refuse them. */
 function blockContent(node: FrontmatterNode, source: string): string {
   if (!source.includes('\0')) return node.value;
-  // U+FDD0 is no character of any text, and the engine keeps it.
+  // The engine keeps U+FDD0, so it stands where the engine wrote U+FFFD for a NUL.
   const marked = parse(source.replaceAll('\0', '\uFDD0')).children[0];
-  return marked?.type === 'frontmatter' ? marked.value.replaceAll('\uFDD0', '\0') : node.value;
+  if (marked?.type !== 'frontmatter') return node.value;
+  return marked.value.replace(/\uFDD0/g, (char, at: number) => (node.value[at] === '\uFFFD' ? '\0' : char));
 }
 
 /** Front matter below blank or attribute lines, which only the engine tells from body text. */
