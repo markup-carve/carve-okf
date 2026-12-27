@@ -15,6 +15,20 @@ const DIAGRAM_LANGS = new Set([
 // indented fence). Stripped before measuring the fence's own indent.
 const CONTAINER_PREFIX = /^(?:[ \t]*>[ \t]?|[ \t]*(?:[-*+]|\d+[.)])[ \t]+)*/;
 
+const CONTAINER_MARKER = /[ \t]*>[ \t]?|[ \t]*(?:[-*+]|\d+[.)])[ \t]+/g;
+
+/** The text of a line inside the container that `prefix` opened, or null when the line is outside it. */
+function insideContainer(line: string, prefix: string): string | null {
+  let rest = line;
+  for (const marker of prefix.match(CONTAINER_MARKER) ?? []) {
+    const start = marker.includes('>') ? /^[ \t]*>[ \t]?/ : new RegExp(`^(?:[ \\t]{${marker.length}}|[ \\t]*$)`);
+    const match = start.exec(rest);
+    if (!match) return null;
+    rest = rest.slice(match[0].length);
+  }
+  return rest;
+}
+
 export interface DiagramFence {
   lang: string;
   line: number;
@@ -23,26 +37,26 @@ export interface DiagramFence {
 /**
  * Find diagram fences in rendered Markdown, including fences nested in block
  * quotes and list items. Only opener lines are matched, and a fence is closed
- * within the same container prefix, so a language token inside a block body is
- * not double-counted.
+ * inside or by the end of its container, so a language token inside a block body
+ * is not double-counted.
  */
 export function findDiagramFences(markdown: string): DiagramFence[] {
   const found: DiagramFence[] = [];
   const lines = markdown.split('\n');
   let open: { char: string; len: number; prefix: string } | null = null;
   lines.forEach((line, i) => {
+    if (open) {
+      const text = insideContainer(line, open.prefix);
+      const close = text === null ? null : /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(text);
+      const closed = close !== null && close[1][0] === open.char && close[1].length >= open.len;
+      if (text === null || closed) open = null;
+      if (text !== null) return;
+    }
     const prefix = CONTAINER_PREFIX.exec(line)?.[0] ?? '';
     const rest = line.slice(prefix.length);
     const m = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)/.exec(rest);
     if (!m) return;
-    const char = m[1][0];
-    const len = m[1].length;
-    if (open) {
-      // A closing fence: same char, at least as long, no info, same container.
-      if (char === open.char && len >= open.len && m[2] === '' && prefix === open.prefix) open = null;
-      return;
-    }
-    open = { char, len, prefix };
+    open = { char: m[1][0], len: m[1].length, prefix };
     const lang = m[2].toLowerCase();
     if (DIAGRAM_LANGS.has(lang)) found.push({ lang, line: i + 1 });
   });

@@ -38,4 +38,17 @@ describe('findDiagramFences', () => {
     const md = '- item\n\n  ```d2\n  x\n  ```\n';
     expect(findDiagramFences(md)).toEqual([{ lang: 'd2', line: 3 }]);
   });
+
+  it.each([
+    ['- ```js\n  a\n  ```\n\n```mermaid\nx\n```\n', 5],
+    ['1. ```js\n   a\n\n   ```\n2. ```mermaid\n   x\n   ```\n', 5],
+    ['> - ```js\n>   a\n>   ```\n>\n> ```mermaid\n> x\n> ```\n', 5],
+    ['- ```js\n  a\n\n```mermaid\nx\n```\n', 4],
+  ])('sees the end of a fence that opens a list item in %j', (md, line) => {
+    expect(findDiagramFences(md)).toEqual([{ lang: 'mermaid', line }]);
+  });
+
+  it('keeps a fence open past an indented fence of its own body', () => {
+    expect(findDiagramFences('- ````md\n  ```mermaid\n  x\n  ```\n  ````\n')).toEqual([]);
+  });
 });

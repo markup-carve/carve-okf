@@ -30,6 +30,19 @@ Common:
 
 const w = (s: string): void => void process.stderr.write(`${s}\n`);
 
+/** An option the command line cannot use; reported without a stack trace. */
+class UsageError extends Error {}
+
+function optionValue(option: string, value: string | undefined): string {
+  if (value === undefined || value.startsWith('-')) throw new UsageError(`option '${option}' needs a value`);
+  return value;
+}
+
+function positionalArgument(arg: string): string {
+  if (arg.startsWith('-')) throw new UsageError(`unknown option '${arg}'`);
+  return arg;
+}
+
 function runExport(argv: string[]): void {
   const positional: string[] = [];
   const opts: ExportOptions = {};
@@ -40,10 +53,13 @@ function runExport(argv: string[]): void {
     if (a === '--strict') opts.strict = true;
     else if (a === '--no-assets') opts.assets = false;
     else if (a === '--quiet') quiet = true;
-    else if (a === '--mode') opts.mode = argv[++i] as OkfProfileMode;
-    else if (a === '--default-type') opts.defaultType = argv[++i];
-    else if (a === '--report') json = argv[++i] === 'json';
-    else positional.push(a);
+    else if (a === '--mode') opts.mode = optionValue(a, argv[++i]) as OkfProfileMode;
+    else if (a === '--default-type') opts.defaultType = optionValue(a, argv[++i]);
+    else if (a === '--report') {
+      const format = optionValue(a, argv[++i]);
+      if (format !== 'json') throw new UsageError(`unknown report format '${format}' (use json)`);
+      json = true;
+    } else positional.push(positionalArgument(a));
   }
   if (!positional[0] || !positional[1]) {
     process.stderr.write(USAGE);
@@ -51,9 +67,7 @@ function runExport(argv: string[]): void {
     return;
   }
   if (opts.mode && opts.mode !== 'gfm' && opts.mode !== 'commonmark') {
-    w(`carve-okf: unknown mode '${opts.mode}' (use gfm or commonmark)`);
-    process.exitCode = 1;
-    return;
+    throw new UsageError(`unknown mode '${opts.mode}' (use gfm or commonmark)`);
   }
 
   const report = exportBundle(positional[0], positional[1], opts);
@@ -86,7 +100,7 @@ function runImport(argv: string[]): void {
   for (const a of argv) {
     if (a === '--include-reserved') opts.includeReserved = true;
     else if (a === '--quiet') quiet = true;
-    else positional.push(a);
+    else positional.push(positionalArgument(a));
   }
   if (!positional[0] || !positional[1]) {
     process.stderr.write(USAGE);
@@ -106,7 +120,7 @@ function runImport(argv: string[]): void {
 }
 
 function runValidate(argv: string[]): void {
-  const dir = argv.find((a) => !a.startsWith('-'));
+  const [dir] = argv.filter((a) => a !== '--quiet').map(positionalArgument);
   if (!dir) {
     process.stderr.write(USAGE);
     process.exitCode = 1;
@@ -131,6 +145,16 @@ function main(): void {
     process.stdout.write(USAGE);
     return;
   }
+  try {
+    runCommand(argv);
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    w(`carve-okf: ${error.message}`);
+    process.exitCode = 1;
+  }
+}
+
+function runCommand(argv: string[]): void {
   switch (argv[0]) {
     case 'export':
       return runExport(argv.slice(1));
