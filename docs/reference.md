@@ -97,8 +97,10 @@ Portability is reported from two complementary, engine-backed sources:
   Markdown front matter opens with a bare `---` or `+++` and needs a closer;
   `carve-okf import` writes a bare `---`, the spelling `carve fmt` writes for YAML.
 - Cross-document `foo.crv` links rewritten to root-relative `/foo.md`, with
-  unresolved targets reported.
-- Local images copied into `assets/` and their paths rewritten.
+  unresolved targets reported. A destination may be percent-encoded, and the
+  written path is encoded where Markdown or a URL needs it. Code is never changed.
+- Local images copied into `assets/` and their paths rewritten. A fragment such as
+  `diagram.svg#part` is kept.
 - A git-derived `log.md` (a generated stub when the input is not under version
   control).
 
@@ -111,10 +113,11 @@ Portability is reported from two complementary, engine-backed sources:
   Markdown but will not survive an HTML-sanitizing consumer. Use `--strict` for a
   guaranteed-portable bundle.
 - A heading cross-reference resolves to the bundle file that defines the heading
-  (`[id](/other.md#id)`), falling back to a same-document anchor when no file
-  defines it. Carve's heading anchors preserve case (`#Widget-Basics`), which a
-  consumer that auto-slugs to lower case may not match; a `</label>` reference by
-  heading text (rather than id) is not resolved.
+  (`[Widget-Basics](/other.md#widget-basics)`), falling back to a same-document
+  anchor when no file defines it. The anchor is the slug GFM derives from the
+  heading text, since Markdown headings carry no id; a consumer that derives
+  another slug does not match it. A `</label>` reference by heading text (rather
+  than id) is not resolved.
 - Diagram fences (`mermaid`, `graphviz`, `d2`, ...) pass through as code fences
   and are reported: a plain-Markdown OKF consumer shows their source rather than
   a rendered diagram.

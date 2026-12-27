@@ -93,7 +93,7 @@ export function okfProfile(mode: OkfProfileMode = 'gfm', action: DisallowedActio
   };
 }
 
-type Tree = { type: string; [key: string]: unknown };
+export type Tree = { type: string; [key: string]: unknown };
 
 const INLINE_TYPES = new Set([...NON_PORTABLE_INLINE, ...GFM_ONLY_INLINE]);
 
@@ -101,7 +101,7 @@ function isAllowed(profile: OkfProfile, type: string): boolean {
   return profile.isTypeAllowed(type, !INLINE_TYPES.has(type));
 }
 
-function childLists(node: Tree): [string, Tree[]][] {
+export function childLists(node: Tree): [string, Tree[]][] {
   const lists: [string, Tree[]][] = [];
   for (const [key, value] of Object.entries(node)) {
     if (key === 'pos' || key === 'attrs' || key === 'data' || key === 'metadata') continue;

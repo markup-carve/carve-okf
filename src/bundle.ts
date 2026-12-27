@@ -1,14 +1,16 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import yaml from 'js-yaml';
-import type { Diagnostic } from '@markup-carve/carve';
+import { parse, type Diagnostic, type DocumentNode } from '@markup-carve/carve';
+import { toMarkdown } from '@markup-carve/carve/export';
 import { splitFrontMatter, type FrontMatterFormat } from './frontmatter.js';
-import { renderBody } from './render.js';
-import { rewriteLinks } from './links.js';
-import { copyAssets, createAssetRegistry } from './assets.js';
+import { prepareTree } from './render.js';
+import { rewriteTreeLinks } from './links.js';
+import { encodePath } from './destinations.js';
+import { copyTreeAssets, createAssetRegistry } from './assets.js';
 import { gitLog } from './log.js';
 import { listCrvFiles } from './files.js';
-import { headingIds, buildHeadingIndex } from './headings.js';
+import { buildHeadingIndex, markdownAnchors, treeHeadingIds } from './headings.js';
 import { findDiagramFences, type DiagramFence } from './diagrams.js';
 import type { OkfProfileMode, PortabilityViolation } from './profile.js';
 
@@ -67,7 +69,9 @@ interface Parsed {
   dir: string;
   meta: Record<string, unknown>;
   format: FrontMatterFormat;
-  body: string;
+  /** The tree the Markdown is written from, degraded in strict mode. */
+  tree: DocumentNode;
+  violations: PortabilityViolation[];
 }
 
 /** Export a directory tree of `.crv` files into an OKF bundle at `outDir`. */
@@ -82,23 +86,28 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
     const slug = file.slice(0, -'.crv'.length);
     const src = readFileSync(join(inDir, file), 'utf8');
     const { meta, format, body } = splitFrontMatter(src);
-    return { file, slug, dir: posix.dirname(file) === '.' ? '' : posix.dirname(file), meta, format, body };
+    return { file, slug, dir: posix.dirname(file) === '.' ? '' : posix.dirname(file), meta, format, ...prepareTree(parse(body), opts) };
   });
   const crvToSlug = new Map(parsed.map((p) => [p.file, p.slug]));
-  const headingIndex = buildHeadingIndex(parsed.map((p) => ({ slug: p.slug, ids: headingIds(p.body) })));
+  const headingIndex = buildHeadingIndex(parsed.map((p) => ({ slug: p.slug, ids: treeHeadingIds(p.tree) })));
+  const trees = new Map(parsed.map((p) => [p.slug, p.tree]));
+  const anchors = new Map<string, Map<string, string>>();
+  const anchor = (slug: string, id: string): string | undefined => {
+    const known = anchors.get(slug) ?? markdownAnchors(trees.get(slug)!);
+    anchors.set(slug, known);
+    return known.get(id.normalize('NFC'));
+  };
   const assetRegistry = createAssetRegistry();
 
   // Pass 2: render, rewrite links, copy assets, write output preserving structure.
   const concepts: ConceptReport[] = [];
   for (const p of parsed) {
-    const rendered = renderBody(p.body, { mode: opts.mode, strict: opts.strict });
-    const linked = rewriteLinks(rendered.markdown, { dir: p.dir, crvToSlug, headingIndex, slug: p.slug });
-    const asset = withAssets
-      ? copyAssets(linked.markdown, join(inDir, p.dir), outDir, assetRegistry)
-      : { markdown: linked.markdown, copied: [], missing: [] };
+    const unresolvedLinks = rewriteTreeLinks(p.tree, { dir: p.dir, crvToSlug, headingIndex, slug: p.slug, anchor });
+    const asset = withAssets ? copyTreeAssets(p.tree, join(inDir, p.dir), outDir, assetRegistry) : { copied: [], missing: [] };
+    const { output: markdown, diagnostics: losses } = toMarkdown(p.tree);
 
     const { fm, injected } = conceptFrontMatter(p.meta, defaultType);
-    const out = `${renderFrontMatter(fm)}\n${asset.markdown.trimEnd()}\n`;
+    const out = `${renderFrontMatter(fm)}\n${markdown.trimEnd()}\n`;
     const outPath = join(outDir, `${p.slug}.md`);
     mkdirSync(dirname(outPath), { recursive: true });
     writeFileSync(outPath, out, 'utf8');
@@ -109,12 +118,12 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
       type: String(fm.type),
       typeInjected: injected,
       frontMatterFormat: p.format,
-      violations: rendered.violations,
-      losses: rendered.losses,
-      unresolvedLinks: linked.unresolved,
+      violations: p.violations,
+      losses,
+      unresolvedLinks,
       assetsCopied: asset.copied,
       assetsMissing: asset.missing,
-      diagrams: findDiagramFences(asset.markdown),
+      diagrams: findDiagramFences(markdown),
     });
   }
 
@@ -125,7 +134,7 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
 
 function writeIndex(outDir: string, concepts: ConceptReport[]): void {
   const rows = concepts
-    .map((c) => `- [${c.slug}](/${c.slug}.md)`)
+    .map((c) => `- [${c.slug.replace(/[\\`*[\]<]/g, '\\$&')}](/${encodePath(c.slug)}.md)`)
     .join('\n');
   const doc = `${renderFrontMatter({ type: 'index', title: 'Bundle Index' })}\n# Index\n\n${rows}\n`;
   writeFileSync(join(outDir, 'index.md'), doc, 'utf8');
