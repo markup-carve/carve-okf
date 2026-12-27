@@ -10,6 +10,7 @@ import { encodePath } from './destinations.js';
 import { copyTreeAssets, createAssetRegistry } from './assets.js';
 import { gitLog } from './log.js';
 import { listCrvFiles } from './files.js';
+import { RESERVED_FILES } from './import.js';
 import { buildHeadingIndex, markdownAnchors, treeHeadingIds } from './headings.js';
 import { findDiagramFences, type DiagramFence } from './diagrams.js';
 import type { OkfProfileMode, PortabilityViolation } from './profile.js';
@@ -76,7 +77,8 @@ interface Parsed {
 
 /**
  * Export a directory tree of `.crv` files into an OKF bundle at `outDir`. Throws before it writes
- * a file when front matter cannot be read.
+ * a file when front matter cannot be read, or when a source would be written as the generated
+ * `index.md` or `log.md`.
  */
 export function exportBundle(inDir: string, outDir: string, opts: ExportOptions = {}): ExportReport {
   const defaultType = opts.defaultType ?? 'document';
@@ -84,6 +86,11 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
 
   // Pass 1: parse every file and index slugs + heading anchors bundle-wide.
   const files = listCrvFiles(inDir);
+  for (const file of files) {
+    // Lowercase, since some file systems take Index.md and index.md for one file.
+    const target = file.replace(/\.crv$/, '.md').toLowerCase();
+    if (RESERVED_FILES.has(target)) throw new Error(`${file}: the export generates ${target} itself; rename the source file`);
+  }
   const parsed: Parsed[] = files.map((file) => {
     const slug = file.slice(0, -'.crv'.length);
     const src = readFileSync(join(inDir, file), 'utf8');

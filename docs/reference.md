@@ -41,7 +41,8 @@ before anything is written.
 `import` takes `--include-reserved` to also import the generated `index.md` and
 `log.md`. Every `.crv` under the input directory becomes `<slug>.md` in the
 output, preserving subdirectory structure, alongside a generated `index.md` and
-`log.md`. The export stops before it writes a file when front matter cannot be read.
+`log.md`. The export stops before it writes a file when front matter cannot be read, or
+when the input root holds an `index.crv` or `log.crv`, which those two would overwrite.
 
 `import` copies the bundle images a document shows to the same path in the output
 and writes their destinations relative to the document. A local image the bundle
