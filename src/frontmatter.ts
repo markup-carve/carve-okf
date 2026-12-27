@@ -78,13 +78,19 @@ function matchDashBlock(source: string, from: FrontMatterSource): DashBlock | nu
   return { token: open[1], content, body };
 }
 
+/** The text of a front matter node, with the NUL characters the engine replaced, so that the format can refuse them. */
+function blockContent(node: FrontmatterNode, source: string): string {
+  const hasNul = source.includes('\0') && Buffer.from(source, 'utf8').subarray(0, node.pos?.endOffset).includes(0);
+  return hasNul ? node.value.replaceAll('\uFFFD', '\0') : node.value;
+}
+
 /** Front matter below blank or attribute lines, which only the engine tells from body text. */
 function matchAttributedBlock(source: string): DashBlock | null {
   if (!/^\uFEFF?\s*(?:\{[\s\S]*?\n)?---[ A-Za-z0-9]/.test(source)) return null;
   const node = parse(source).children[0];
   if (node?.type !== 'frontmatter') return null;
   const rest = Buffer.from(source, 'utf8').toString('utf8', node.pos?.endOffset);
-  return { token: node.format, content: node.value, body: rest.replace(/^\r?\n/, '') };
+  return { token: node.format, content: blockContent(node, source), body: rest.replace(/^\r?\n/, '') };
 }
 
 /** Split a leading Carve (`---`, `---toml`, ...) or TOML (`+++`) front-matter block from the body. */
@@ -114,7 +120,5 @@ export function parseCarve(source: string, options: ParseOptions = {}): Omit<Spl
   // Only a block at the start is the document's own; a later one stays in the body.
   if (tree.children[0]?.type !== 'frontmatter') return { meta: {}, format: 'none', tree };
   const block = tree.children.shift() as FrontmatterNode;
-  // The source text, since the engine replaces NUL characters, which no format allows.
-  const content = toml ?? matchDashBlock(source, 'carve')?.content ?? block.value;
-  return { ...readMeta(block.format, content, ''), tree };
+  return { ...readMeta(block.format, toml ?? blockContent(block, source), ''), tree };
 }
