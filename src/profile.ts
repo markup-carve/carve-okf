@@ -275,21 +275,25 @@ export function degradeTree(tree: DocumentNode, profile: OkfProfile): DocumentNo
     if (caption && isAllowed(profile, caption.type)) copy.caption = copyNode(caption);
     return copy;
   };
-  const users = new Map<unknown, Set<unknown>>();
-  const noteUses = (node: Tree, user: unknown): void => {
-    if (node.type === 'snippet_use') {
-      if (!users.has(node.name)) users.set(node.name, new Set());
-      users.get(node.name)!.add(user);
-    }
-    for (const [, list] of childLists(node)) list.forEach((child) => noteUses(child, user));
-  };
-  for (const [name, definition] of snippets) noteUses(definition, name);
-  // A snippet that only uses empty ones is empty too, so each find has its users checked again.
-  const unchecked = [...snippets.keys()];
-  for (let name = unchecked.pop(); name !== undefined; name = unchecked.pop()) {
-    if (emptySnippets.has(name) || inlines(snippets.get(name)!.children as Tree[]).length) continue;
+  // A snippet is empty when nothing but uses of empty snippets is left of it.
+  const users = new Map<unknown, unknown[]>();
+  const waitsFor = new Map<unknown, number>();
+  const found: unknown[] = [];
+  for (const [name, definition] of snippets) {
+    const left = inlines(definition.children as Tree[]);
+    if (!left.every((node) => node.type === 'snippet_use')) continue;
+    const used = new Set(left.map((node) => node.name));
+    for (const other of used) users.get(other)?.push(name) ?? users.set(other, [name]);
+    waitsFor.set(name, used.size);
+    if (!used.size) found.push(name);
+  }
+  for (const name of found) {
     emptySnippets.add(name);
-    unchecked.push(...(users.get(name) ?? []));
+    for (const user of users.get(name) ?? []) {
+      const rest = waitsFor.get(user)! - 1;
+      waitsFor.set(user, rest);
+      if (!rest) found.push(user);
+    }
   }
   const copy = copyNode(tree as unknown as Tree);
   (copy.children as Tree[]).push(...notes);
