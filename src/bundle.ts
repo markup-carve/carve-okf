@@ -129,12 +129,10 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
 
   // Pass 2: render, rewrite links, copy assets, write output preserving structure.
   const concepts: ConceptReport[] = [];
-  const bodies: string[] = [];
   for (const p of parsed) {
     const unresolvedLinks = rewriteTreeLinks(p.tree, { dir: p.dir, crvToSlug, headingIndex, slug: p.slug, anchor });
     const asset = withAssets ? copyTreeAssets(p.tree, join(inDir, p.dir), outDir, assetRegistry) : { copied: [], missing: [] };
     const { output: markdown, diagnostics: losses } = toMarkdown(p.tree);
-    bodies.push(markdown);
 
     const { fm, injected } = conceptFrontMatter(p.meta, defaultType);
     const out = `${renderFrontMatter(fm)}\n${markdown.trimEnd()}\n`;
@@ -160,10 +158,7 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
   writeIndex(outDir, concepts);
   const logIsStub = writeLog(outDir, inDir, concepts.length);
   const written = ['index.md', 'log.md', ...concepts.flatMap((c) => [`${c.slug}.md`, ...c.assetsCopied])];
-  // An image the export did not copy can still be shown under its bundle path, in raw HTML too.
-  const isShown = (file: string): boolean =>
-    file.startsWith('assets/') && !file.endsWith('.md') && bodies.some((body) => body.includes(file) || body.includes(encodePath(file)));
-  const removed = updateManifest(inDir, outDir, written, [...assetRegistry.bySource.keys(), ...included], isShown);
+  const removed = updateManifest(inDir, outDir, written, [...assetRegistry.bySource.keys(), ...included]);
   return { concepts, logIsStub, removed };
 }
 

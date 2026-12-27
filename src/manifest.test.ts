@@ -135,6 +135,21 @@ describe('a second export into the same directory', () => {
     expect(run()).toEqual(['assets/p.png']);
   });
 
+  it.each(['p q.png', './p%20q.png', '/assets/%70 q.png'])('keeps an image that raw HTML shows as %s', (href) => {
+    const { run, write, path } = bundle({ 'in/assets/a.crv': '![p](p%20q.png)\n', 'in/assets/p q.png': 'pic' });
+    run();
+    write('in/assets/a.crv', '```{=html}\n<img src="' + href + '">\n```\n');
+    expect(exportBundle(path('in'), path('out'), { assets: false }).removed).toEqual([]);
+  });
+
+  it('keeps the image of an edited document whose source is gone', () => {
+    const { run, remove, write } = bundle(FILES);
+    run();
+    write('out/sub/b.md', 'edited ![p](/assets/p.png)\n');
+    remove('in/sub/b.crv');
+    expect(run()).toEqual([]);
+  });
+
   it('keeps a file of the bundle that a document includes', () => {
     const { run, write, remove, exists } = bundle({ 'in/a.crv': 'x\n', 'in/b.crv': 'B\n' });
     run('in', 'in/out');

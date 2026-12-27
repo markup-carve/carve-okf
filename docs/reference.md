@@ -52,7 +52,8 @@ keep it with the bundle. These files stay:
 
 - a file that is not listed, or that changed since the export wrote it
 - a symbolic link and everything behind one
-- a file that a document still includes, or an image it still shows
+- a file that a document includes, and an image whose name still stands in a Markdown
+  file of the bundle
 - all files when `.carve-okf.json` is missing or damaged, as in a bundle of an older
   version, or when the output directory is the input directory or contains it
 
