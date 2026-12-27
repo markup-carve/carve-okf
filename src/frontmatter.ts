@@ -114,5 +114,7 @@ export function parseCarve(source: string, options: ParseOptions = {}): Omit<Spl
   // Only a block at the start is the document's own; a later one stays in the body.
   if (tree.children[0]?.type !== 'frontmatter') return { meta: {}, format: 'none', tree };
   const block = tree.children.shift() as FrontmatterNode;
-  return { ...readMeta(block.format, toml ?? block.value, ''), tree };
+  // The source text, since the engine replaces NUL characters, which no format allows.
+  const content = toml ?? matchDashBlock(source, 'carve')?.content ?? block.value;
+  return { ...readMeta(block.format, content, ''), tree };
 }

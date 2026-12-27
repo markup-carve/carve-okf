@@ -66,6 +66,11 @@ describe('malformed front matter', () => {
     expect(validateBundle(src).issues[0].message).toContain(message);
   });
 
+  it('refuses a NUL character', () => {
+    const { src, out } = writeTree({ 'a.crv': '---json\n{"type":"a\0b"}\n---\n' });
+    expect(() => exportBundle(src, out)).toThrow('a.crv: invalid json front matter');
+  });
+
   it('stops an export or import with the file name and writes nothing', () => {
     const { src, out } = writeTree({ 'a.md': 'x\n', 'a.crv': 'x\n', 'sub/b.md': bad, 'sub/b.crv': bad });
     expect(() => importBundle(src, out)).toThrow(`sub/b.md: ${message}`);
