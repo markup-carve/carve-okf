@@ -154,6 +154,14 @@ function isInlineList(list: Tree[]): boolean {
   return list.some((node) => INLINE_OR_TEXT.has(node.type) || (node.type === 'snippet_use' && node.mode === 'inline'));
 }
 
+// Markdown drops the spaces a line starts with, so a line block's indentation becomes non-breaking spaces.
+function keepIndent(value: string): string {
+  const indent = /^[ \t]*/.exec(value)![0];
+  let width = 0;
+  for (const char of indent) width += char === '\t' ? 4 - (width % 4) : 1;
+  return '\u00a0'.repeat(width) + value.slice(indent.length);
+}
+
 const TABLE_GROUPS = new Set(['table_head', 'table_body', 'table_foot']);
 
 /**
@@ -167,6 +175,12 @@ const TABLE_GROUPS = new Set(['table_head', 'table_body', 'table_foot']);
 export function degradeTree(tree: DocumentNode, profile: OkfProfile): DocumentNode {
   const text = (value: string): Tree => ({ type: 'text', value });
   const notes: Tree[] = [];
+  const noteKeys = new Set<unknown>();
+  // The first definition of a snippet name wins, as in the engine.
+  const snippets = new Map<unknown, Tree>();
+  for (const node of tree.children as unknown as Tree[]) {
+    if (node.type === 'snippet_definition' && !snippets.has(node.name)) snippets.set(node.name, node);
+  }
   const emptySnippets = new Set<unknown>();
   const inlines = (list: Tree[]): Tree[] =>
     list.flatMap((node): Tree[] => {
@@ -193,11 +207,17 @@ export function degradeTree(tree: DocumentNode, profile: OkfProfile): DocumentNo
       ...((block.children as Tree[] | undefined) ?? []),
     ]);
   const boldParagraph = (children: Tree[]): Tree[] => (children.length ? paragraph([{ type: 'strong', children }]) : []);
+  const lineInlines = (line: Tree): Tree[] => {
+    const out = inlines(line.children as Tree[]);
+    if (out.at(-1)?.type === 'hard_break') out.pop();
+    if (out[0]?.type === 'text') out[0] = text(keepIndent(out[0].value as string));
+    return out;
+  };
   const lineParagraph = (lines: Tree[]): Tree[] =>
     paragraph(
       lines
         .filter((line) => line.type === 'line')
-        .flatMap((line, i) => [...(i ? [{ type: 'hard_break' }] : []), ...inlines(line.children as Tree[])]),
+        .flatMap((line, i) => [...(i ? [{ type: 'hard_break' }] : []), ...lineInlines(line)]),
     );
   const degradeBody = (node: Tree): Tree[] => {
     const kids = (node.children as Tree[] | undefined) ?? [];
@@ -215,7 +235,8 @@ export function degradeTree(tree: DocumentNode, profile: OkfProfile): DocumentNo
     ];
   };
   const collectNote = (node: Tree): void => {
-    if (profile.action === 'strip') return;
+    if (profile.action === 'strip' || noteKeys.has(node.key)) return;
+    noteKeys.add(node.key);
     const [first, ...rest] = blocks(node.children as Tree[]);
     const label = text(`[${node.key}]: `);
     if (first?.type === 'paragraph' && !first.role) {
@@ -254,8 +275,14 @@ export function degradeTree(tree: DocumentNode, profile: OkfProfile): DocumentNo
     if (caption && isAllowed(profile, caption.type)) copy.caption = copyNode(caption);
     return copy;
   };
-  for (const node of tree.children) {
-    if (node.type === 'snippet_definition' && !inlines(node.children as unknown as Tree[]).length) emptySnippets.add(node.name);
+  // A snippet that only uses an empty one is empty too. The engine expands uses 16 deep, so more rounds change nothing.
+  for (let round = 0, found = true; found && round <= 16; round += 1) {
+    found = false;
+    for (const [name, definition] of snippets) {
+      if (emptySnippets.has(name) || inlines(definition.children as Tree[]).length) continue;
+      emptySnippets.add(name);
+      found = true;
+    }
   }
   const copy = copyNode(tree as unknown as Tree);
   (copy.children as Tree[]).push(...notes);

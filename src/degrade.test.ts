@@ -15,6 +15,11 @@ describe('strict mode keeps the readable text', () => {
     expect(strict('::: |\nOne {=a=}\nTwo\n:::\n')).toBe('One a\\\nTwo\n');
   });
 
+  it('keeps the explicit breaks and the indentation of a line block', () => {
+    expect(strict('::: |\nOne\\\nTwo\\\n:::\n')).toBe('One\\\nTwo\n');
+    expect(strict('::: |\nOne\n  Two\n:::\n')).toBe('One\\\n\u00a0\u00a0Two\n');
+  });
+
   it('keeps the spelling of an abbreviation', () => {
     expect(strict('*[HTML]: Hyper Text\n\nUse HTML now.\n')).toBe('Use HTML now.\n');
     expect(strict('*[HTML]: Hyper Text\n\nHTML\n')).toBe('HTML\n');
@@ -43,6 +48,10 @@ describe('strict commonmark mode writes footnotes as text', () => {
     expect(strict(src, 'commonmark')).toBe('Hi[a\\].\n\nLast.\n\n[a\\]: Note\n\nMore\n');
   });
 
+  it('writes only the first note of a key', () => {
+    expect(strict('Hi[^a].\n\n[^a]: One\n\n[^a]: Two\n', 'commonmark')).toBe('Hi[a\\].\n\n[a\\]: One\n');
+  });
+
   it('keeps a note that opens with another block', () => {
     expect(strict('Hi[^a].\n\n[^a]:\n    ```\n    x\n    ```\n', 'commonmark')).toContain('```\nx\n```');
   });
@@ -65,5 +74,12 @@ describe('degradeTree with the strip action', () => {
   it('removes a snippet whose content is removed, with its uses', () => {
     const tree = parse('{$s}: {=x=}\n\nA {{ $s }}B\n');
     expect(toMarkdown(degradeTree(tree, okfProfile('gfm', 'strip'))).output).toBe('A B\n');
+  });
+
+  it('decides whether a snippet is empty by its first definition, in any order', () => {
+    const strip = (src: string) => toMarkdown(degradeTree(parse(src), okfProfile('gfm', 'strip'))).output;
+    expect(strip('{$a}: {{ $b }}\n\n{$b}: {=x=}\n\nA {{ $a }}B\n')).toBe('A B\n');
+    expect(strip('{$a}: first\n\n{$a}: {=x=}\n\nA {{ $a }}\n')).toBe('A first\n');
+    expect(strip('{$a}: {=x=}\n\n{$a}: first\n\nA {{ $a }}B\n')).toBe('A B\n');
   });
 });
