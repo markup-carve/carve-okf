@@ -55,10 +55,15 @@ output directory; keep it with the bundle. These files stay:
 - a symbolic link and everything behind one
 - a file that a document includes, and an image whose name still stands in a Markdown
   file of the bundle
+- a document whose source still exists, as in a linked folder, which the export does
+  not read
+- all files when the input directory holds no document, or when another export into the
+  same output directory ended meanwhile; the next export then removes what is left over
 - all files when `.carve-okf.json` is missing or damaged, or comes from an older
   version, or when the output directory is the input directory or contains it
 
-Empty directories stay as well. Several input directories can share an output
+An export that fails removes nothing. Where a folder of listed files stands in the
+place of a new file, or the reverse, the new one replaces it. Empty directories stay. Several input directories can share an output
 directory. A file that two of them write belongs to the one exported last, and
 `index.md` and `log.md` describe that one. Input directories are told apart by their
 path relative to the output directory, so after you rename or move one of them alone,

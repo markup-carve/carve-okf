@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { exportBundle } from './bundle.js';
 import { importBundle } from './import.js';
-import { MANIFEST_FILE } from './manifest.js';
+import { BundleFiles, MANIFEST_FILE } from './manifest.js';
 
 const bases: string[] = [];
 
@@ -225,6 +226,113 @@ describe('a second export into the same directory', () => {
   });
 });
 
+describe('an export whose input or bundle is not as expected', () => {
+  it('keeps the documents of an input folder that became a link', () => {
+    const { run, path } = bundle(FILES);
+    run();
+    renameSync(path('in'), path('real'));
+    symlinkSync(path('real'), path('in'));
+    expect(run()).toEqual([]);
+    // The export does not read a linked folder below the input.
+    renameSync(path('real/sub'), path('sub'));
+    symlinkSync(path('sub'), path('real/sub'));
+    expect(run()).toEqual([]);
+    rmSync(path('sub/b.crv'));
+    expect(run()).toEqual(['assets/p.png', 'sub/b.md']);
+  });
+
+  it.each([
+    ['a reserved name', 'in/index.crv', 'x\n'],
+    ['front matter it cannot read', 'in/c.crv', '---\na: [\n---\n'],
+  ])('removes nothing when it fails for %s', (_, name, content) => {
+    const { run, remove, write, exists } = bundle(FILES);
+    run();
+    remove('in/sub/b.crv');
+    write(name, content);
+    expect(() => run()).toThrow();
+    expect(exists('out/sub/b.md')).toBe(true);
+    remove(name);
+    expect(run()).toEqual(['assets/p.png', 'sub/b.md']);
+  });
+
+  it('removes nothing when the input holds no document or does not exist', () => {
+    const { run, remove, write, exists } = bundle(FILES);
+    run();
+    remove('in/a.crv', 'in/sub/b.crv');
+    expect(run()).toEqual([]);
+    expect(() => run('missing')).toThrow();
+    expect(exists('out/a.md') && exists('out/sub/b.md')).toBe(true);
+    write('in/c.crv', 'C\n');
+    expect(run()).toEqual(['a.md', 'assets/p.png', 'sub/b.md']);
+  });
+
+  it('replaces a folder by a file of its name and the reverse', () => {
+    const { run, remove, write, path } = bundle({ 'in/a.crv': 'A\n', 'in/x.md/y.crv': 'Y\n' });
+    run();
+    rmSync(path('in/x.md'), { recursive: true });
+    write('in/x.crv', 'X\n');
+    expect(run()).toEqual(['x.md/y.md']);
+    expect(readFileSync(path('out/x.md'), 'utf8')).toContain('X');
+    remove('in/x.crv');
+    write('in/x.md/y.crv', 'Y\n');
+    expect(run()).toEqual(['x.md']);
+    expect(run()).toEqual([]);
+  });
+
+  it('does not replace a folder that holds a file of someone else', () => {
+    const { run, write, path, exists } = bundle({ 'in/a.crv': 'A\n', 'in/x.md/y.crv': 'Y\n' });
+    run();
+    write('out/x.md/own.txt', 'mine');
+    rmSync(path('in/x.md'), { recursive: true });
+    write('in/x.crv', 'X\n');
+    expect(() => run()).toThrow();
+    expect(exists('out/x.md/own.txt') && exists('out/x.md/y.md')).toBe(true);
+  });
+
+  it('keeps a document that another export wrote while this one ran', () => {
+    const { run, write, remove, path, exists } = bundle(FILES);
+    run();
+    const slow = new BundleFiles(path('in'), path('out'));
+    write('in/new.crv', 'N\n');
+    run();
+    remove('in/new.crv');
+    expect(slow.finish(['index.md', 'log.md', 'a.md', 'sub/b.md', 'assets/p.png'], [])).toEqual([]);
+    expect(exists('out/new.md')).toBe(true);
+    expect(run()).toEqual(['new.md']);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('files that cannot be read as usual', () => {
+  it('keeps a renamed document whose two names lead to one file, as where case is ignored', () => {
+    const { run, path, exists } = bundle({ 'in/Note.crv': 'N\n', 'in/a.crv': 'A\n' });
+    run();
+    linkSync(path('out/Note.md'), path('out/note2.md'));
+    renameSync(path('in/Note.crv'), path('in/note2.crv'));
+    expect(run()).toEqual([]);
+    expect(exists('out/note2.md')).toBe(true);
+  });
+
+  it('does not read a pipe or an endless device that stands in the place of a file', () => {
+    const { run, remove, path } = bundle({ ...FILES, 'in/z.crv': 'Z\n' });
+    run();
+    remove('out/a.md', 'out/sub/b.md', 'out/z.md', 'in/sub/b.crv', 'in/z.crv');
+    symlinkSync('/dev/zero', path('out/a.md'));
+    execFileSync('mkfifo', [path('out/sub/b.md')]);
+    symlinkSync('/dev/zero', path('out/z.md'));
+    expect(run()).toEqual(['assets/p.png']);
+  }, 10_000);
+
+  it.skipIf(process.getuid?.() === 0)('keeps a file it cannot read, and its entry', () => {
+    const { run, remove, path } = bundle(FILES);
+    run();
+    remove('in/sub/b.crv');
+    chmodSync(path('out/sub/b.md'), 0);
+    expect(run()).toEqual([]);
+    chmodSync(path('out/sub/b.md'), 0o644);
+    expect(run()).toEqual(['assets/p.png', 'sub/b.md']);
+  });
+});
+
 describe('exports of two inputs into the same directory', () => {
   const TWO = { ...FILES, 'other/c.crv': 'C\n', 'other/sub/d.crv': 'D ![q](q.png)\n', 'other/sub/q.png': 'pic' };
 
@@ -288,7 +396,7 @@ describe('exports of two inputs into the same directory', () => {
   });
 
   it('keeps an image that a link listed for the other input leads to', () => {
-    const { run, write, path, exists } = bundle({ 'in/a.crv': '![p](alias.png)\n', 'in/alias.png': 'pic', 'other/c.crv': '![p](base.png)\n', 'other/base.png': 'pic' });
+    const { run, write, remove, path, exists } = bundle({ 'in/a.crv': '![p](alias.png)\n', 'in/alias.png': 'pic', 'other/c.crv': '![p](base.png)\n', 'other/base.png': 'pic' });
     write('out/assets/base.png', 'pic');
     symlinkSync('base.png', path('out/assets/alias.png'));
     run('in');
@@ -296,6 +404,22 @@ describe('exports of two inputs into the same directory', () => {
     write('other/c.crv', 'C\n');
     expect(run('other')).toEqual([]);
     expect(exists('out/assets/alias.png')).toBe(true);
+    remove('out/assets/alias.png');
+    write('in/a.crv', 'A\n');
+    expect([run('in'), run('other')]).toEqual([[], ['assets/base.png']]);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('keeps every image when a linked document of the other input cannot be reached', () => {
+    const { run, write, remove, path } = bundle({ ...FILES, 'other/x.crv': '![p](/assets/p.png)\n' });
+    run('in');
+    write('far/x.md', '');
+    symlinkSync(path('far/x.md'), path('out/x.md'));
+    run('other');
+    remove('in/sub/b.crv');
+    chmodSync(path('far'), 0);
+    const removed = run('in');
+    chmodSync(path('far'), 0o755);
+    expect(removed).toEqual(['sub/b.md']);
   });
 
   it('removes an image although a directory took the place of a document of the other input', () => {

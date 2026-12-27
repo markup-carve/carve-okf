@@ -12,7 +12,7 @@ import { copyTreeAssets, createAssetRegistry } from './assets.js';
 import { gitLog } from './log.js';
 import { listCrvFiles } from './files.js';
 import { RESERVED_FILES } from './import.js';
-import { updateManifest } from './manifest.js';
+import { BundleFiles } from './manifest.js';
 import { buildHeadingIndex, markdownAnchors, treeHeadingIds } from './headings.js';
 import { findDiagramFences, type DiagramFence } from './diagrams.js';
 import type { OkfProfileMode, PortabilityViolation } from './profile.js';
@@ -91,6 +91,7 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
   const defaultType = opts.defaultType ?? 'document';
   const withAssets = opts.assets ?? true;
 
+  const bundleFiles = new BundleFiles(inDir, outDir);
   // Pass 1: parse every file and index slugs + heading anchors bundle-wide.
   const files = listCrvFiles(inDir);
   for (const file of files) {
@@ -137,8 +138,10 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
     const { fm, injected } = conceptFrontMatter(p.meta, defaultType);
     const out = `${renderFrontMatter(fm)}\n${markdown.trimEnd()}\n`;
     const outPath = join(outDir, `${p.slug}.md`);
-    mkdirSync(dirname(outPath), { recursive: true });
-    writeFileSync(outPath, out, 'utf8');
+    bundleFiles.write(`${p.slug}.md`, () => {
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(outPath, out, 'utf8');
+    });
 
     concepts.push({
       file: p.file,
@@ -158,7 +161,7 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
   writeIndex(outDir, concepts);
   const logIsStub = writeLog(outDir, inDir, concepts.length);
   const written = ['index.md', 'log.md', ...concepts.flatMap((c) => [`${c.slug}.md`, ...c.assetsCopied])];
-  const removed = updateManifest(inDir, outDir, written, [...assetRegistry.bySource.keys(), ...included]);
+  const removed = bundleFiles.finish(written, [...assetRegistry.bySource.keys(), ...included]);
   return { concepts, logIsStub, removed };
 }
 
