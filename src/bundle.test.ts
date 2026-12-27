@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { exportBundle } from './bundle.js';
@@ -85,5 +85,27 @@ describe('exportBundle with Carve format-token front matter', () => {
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
+  });
+});
+
+describe('sources the generated files would overwrite', () => {
+  function inputWith(name: string): { src: string; out: string } {
+    const base = mkdtempSync(join(tmpdir(), 'carve-okf-reserved-'));
+    mkdirSync(join(base, 'in', 'sub'), { recursive: true });
+    writeFileSync(join(base, 'in', 'a.crv'), 'x\n');
+    writeFileSync(join(base, 'in', name), '= Saved\n');
+    return { src: join(base, 'in'), out: join(base, 'out') };
+  }
+
+  it.each(['index', 'log'])('refuses %s.crv before it writes a file', (name) => {
+    const { src, out } = inputWith(`${name}.crv`);
+    expect(() => exportBundle(src, out)).toThrow(`${name}.crv: the export generates ${name}.md itself; rename the source file`);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it('keeps an index in a subdirectory', () => {
+    const { src, out } = inputWith('sub/index.crv');
+    exportBundle(src, out);
+    expect(readFileSync(join(out, 'sub', 'index.md'), 'utf8')).toContain('# Saved');
   });
 });
