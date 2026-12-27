@@ -71,6 +71,7 @@ describe('findDiagramFences', () => {
     ['x[^1]\n\n[^1]: ~~~mermaid\n    x\n    ~~~\n', [3]],
     ['x[^a\\]b]\n\n[^a\\]b]: ~~~mermaid\n    x\n    ~~~\n', [3]],
     ['x[^a\u00a0b]\n\n[^a\u00a0b]: ~~~mermaid\n    x\n    ~~~\n', [3]],
+    [`[^two words]: ~~~mermaid\n\n${'- '.repeat(300)}text\n`, []],
     [`Use ~~~mermaid here.\n\n${'- '.repeat(300)}text\n`, []],
     ['~~~md\n~~~\u00a0\n~~~mermaid\n~~~\n', []],
   ])('agrees with the parser on %j', (md, lines) => {

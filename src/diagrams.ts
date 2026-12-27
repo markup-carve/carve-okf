@@ -20,7 +20,7 @@ export interface DiagramFence {
 const FENCE_RE = /^(`{3,}|~{3,})[ \t]*([^\s`]*)/;
 const HTML_LINE_RE = /^ {0,3}<[a-z!?/]/im;
 // A fence at the start of a line or of a quote, a list item or a footnote on it.
-const NESTED_FENCE_RE = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t]|\[\^(?:\\.|[^\\\]])+\]:)*(?:`{3,}|~{3,})[ \t]*([^\s`]*)/;
+const NESTED_FENCE_RE = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t]|\[\^(?:\\[^ \t]|[^\\\] \t])+\]:)*(?:`{3,}|~{3,})[ \t]*([^\s`]*)/;
 
 /**
  * Find diagram fences in rendered Markdown, including fences nested in block
