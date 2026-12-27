@@ -6,6 +6,7 @@ import { importDocument, type ImportDiagnostic } from '@markup-carve/carve/impor
 import { inFile, splitFrontMatter } from './frontmatter.js';
 import { rewriteTreeLinksToCarve } from './links.js';
 import { copyBundleAssets } from './assets.js';
+import { asBody } from './destinations.js';
 import { markdownAnchors } from './headings.js';
 import { listMdFiles } from './files.js';
 
@@ -59,7 +60,7 @@ export function importBundle(okfDir: string, outDir: string, opts: ImportOptions
     const src = readFileSync(join(okfDir, file), 'utf8');
     const { meta, body } = inFile(file, () => splitFrontMatter(src, 'markdown'));
 
-    return { file, dir, meta, imported: importDocument(body, { from: 'gfm' }) };
+    return { file, dir, meta, imported: importDocument(asBody(body), { from: 'gfm' }) };
   });
   const sources = new Map(parsed.map((p) => [p.file, p.imported.source]));
   const idsByAnchor = new Map<string, Map<string, string>>();

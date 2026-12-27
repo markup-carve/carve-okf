@@ -3,6 +3,7 @@ import type { DocumentNode } from '@markup-carve/carve';
 import { importDocument, ImportInputError } from '@markup-carve/carve/import';
 import type { HeadingIndex } from './headings.js';
 import {
+  asBody,
   DEST,
   destinationPath,
   encodePath,
@@ -197,7 +198,7 @@ export function danglingLinks(markdown: string, mdPaths: Set<string>, dir: strin
   if (!suspects.length && !unsure) return [];
   const dangling: string[] = [];
   try {
-    eachDestination(importDocument(markdown, { from: 'gfm' }).tree as unknown as Tree, (node, field, own) => {
+    eachDestination(importDocument(asBody(markdown), { from: 'gfm' }).tree as unknown as Tree, (node, field, own) => {
       const href = node[field];
       if (own && typeof href === 'string' && isDangling(href)) dangling.push(href);
     });

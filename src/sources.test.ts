@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { exportBundle } from './bundle.js';
 import { splitFrontMatter } from './frontmatter.js';
 import { importBundle } from './import.js';
+import { rewriteLinksToCarve } from './links.js';
 import { validateBundle } from './validate.js';
 
 const bases: string[] = [];
@@ -52,6 +53,29 @@ describe('text and blocks below front matter', () => {
     const { read } = exported({ 'a.crv': '---\ntype: guide\n---\n\n---yaml\ntitle: [\n---\nBody\n', 'b.crv': 'x\n\n---yaml\ntype: y\n---\n' });
     expect(read('a.md')).toContain('---\ntitle: [\n---\n\nBody');
     expect(read('b.md')).toMatch(/^---\ntype: document\n---\n\n---\ntype: y\n---\n/);
+  });
+});
+
+describe('a NUL character outside front matter', () => {
+  it('changes nothing in it', () => {
+    const { read } = exported({ 'a.crv': '{title="a\0b"}\n---json\n{"type":"a\uFFFDb"}\n---\nx\n' });
+    expect(read('a.md')).toContain('type: a\uFFFDb\n');
+  });
+});
+
+describe('a Markdown body that starts with a thematic break', () => {
+  const body = '---\nk: "[x](gone.md)"\n---\nEnd\n';
+
+  it('is read as text by validate and import', () => {
+    const { src, out } = writeTree({ 'index.md': '', 'log.md': '', 'a.md': `---\ntype: g\n---\n${body}` });
+    expect(validateBundle(src).issues.map((i) => i.code)).toEqual(['dangling-link']);
+    expect(importBundle(src, out).concepts[0].unresolvedLinks).toEqual(['gone.md']);
+    expect(readFileSync(join(out, 'a.crv'), 'utf8')).not.toContain('\n---\nk:');
+  });
+
+  it('keeps its code when links are rewritten', () => {
+    const text = '---\n\nk: v\n\n`[b](b.md)` [b](b.md)\n\n---\n';
+    expect(rewriteLinksToCarve(text, new Set(['b.md'])).markdown).toBe('---\n\nk: v\n\n`[b](b.md)` [b](b.crv)\n\n---\n');
   });
 });
 
