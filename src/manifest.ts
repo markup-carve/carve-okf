@@ -41,7 +41,7 @@ function readManifest(outDir: string): [string, string][] {
   const stored = isPlainFile(path) ? attempt(() => JSON.parse(readFileSync(path, 'utf8')) as { version?: unknown; files?: unknown } | null) : null;
   if (stored?.version !== VERSION || typeof stored.files !== 'object' || stored.files === null) return [];
   const files = Object.entries(stored.files);
-  return files.every(([file, hash]) => typeof hash === 'string' && pathBelow(outDir, resolve(outDir, file)) === file) ? files : [];
+  return files.every(([file, hash]) => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && pathBelow(outDir, resolve(outDir, file)) === file) ? files : [];
 }
 
 /**
@@ -50,9 +50,10 @@ function readManifest(outDir: string): [string, string][] {
  *
  * @param written Bundle paths this export wrote.
  * @param sources Files this export read; one that lies in the bundle stays.
+ * @param isShown Whether the exported Markdown still names a bundle path that this export did not write.
  * @returns The bundle paths of the removed files.
  */
-export function updateManifest(inDir: string, outDir: string, written: string[], sources: Iterable<string>): string[] {
+export function updateManifest(inDir: string, outDir: string, written: string[], sources: Iterable<string>, isShown: (file: string) => boolean): string[] {
   const root = realpathSync(outDir);
   const input = realpathSync(inDir);
   // Exported into the input folder or one above it, a Markdown file may be the only copy left of its source.
@@ -72,6 +73,10 @@ export function updateManifest(inDir: string, outDir: string, written: string[],
     if (files.has(file) || !isPlainFile(path) || attempt(() => realpathSync(dirname(path))) !== dirname(path)) continue;
     const id = identity(path);
     if (current.has(id) || used.has(id) || contentHash(path) !== hash) continue;
+    if (isShown(file)) {
+      files.set(file, hash);
+      continue;
+    }
     try {
       unlinkSync(path);
       removed.push(file);

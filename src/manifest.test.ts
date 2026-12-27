@@ -59,6 +59,7 @@ describe('a second export into the same directory', () => {
     ['cut off', (text: string) => text.slice(0, -10)],
     ['of another version', (text: string) => text.replace('"version": 1', '"version": 2')],
     ['holding a value that is no hash', (text: string) => text.replace(/"a\.md": "\w+"/, '"a.md": 1')],
+    ['holding a cut hash', (text: string) => text.replace(/"a\.md": "\w+"/, '"a.md": "ab12"')],
     ['naming a file outside the bundle', (text: string) => text.replace('"a.md"', '"../a.md"')],
   ])('removes nothing when the manifest is %s', (_, damage) => {
     const { run, remove, manifest, exists } = bundle(FILES);
@@ -121,6 +122,26 @@ describe('a second export into the same directory', () => {
     remove('in/sub/b.crv');
     expect([run('in', 'in'), run('in', '.')]).toEqual([[], []]);
     expect(exists('in/sub/b.md') && exists('sub/b.md')).toBe(true);
+  });
+
+  it('keeps an image that the Markdown shows although the export did not copy it', () => {
+    const { run, write, path, exists } = bundle({ 'in/a.crv': '![p](assets/p.png)\n', 'in/assets/p.png': 'pic' });
+    run();
+    expect(exportBundle(path('in'), path('out'), { assets: false }).removed).toEqual([]);
+    write('in/a.crv', '![p](/assets/p.png)\n');
+    expect(run()).toEqual([]);
+    expect(exists('out/assets/p.png')).toBe(true);
+    write('in/a.crv', 'x\n');
+    expect(run()).toEqual(['assets/p.png']);
+  });
+
+  it('keeps a file of the bundle that a document includes', () => {
+    const { run, write, remove, exists } = bundle({ 'in/a.crv': 'x\n', 'in/b.crv': 'B\n' });
+    run('in', 'in/out');
+    remove('in/b.crv');
+    write('in/a.crv', '{{ out/b.md }}\n');
+    expect(run('in', 'in/out')).toEqual([]);
+    expect(exists('in/out/b.md')).toBe(true);
   });
 
   it('keeps an image in the bundle that a document shows', () => {
