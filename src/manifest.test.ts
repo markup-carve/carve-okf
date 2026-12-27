@@ -266,27 +266,38 @@ describe('an export whose input or bundle is not as expected', () => {
     expect(run()).toEqual(['a.md', 'assets/p.png', 'sub/b.md']);
   });
 
-  it('replaces a folder by a file of its name and the reverse', () => {
-    const { run, remove, write, path } = bundle({ 'in/a.crv': 'A\n', 'in/x.md/y.crv': 'Y\n' });
+  it.each([
+    ['folder', 'file', 'in/x.md/y.crv', 'in/x.crv', 'out/x.md/y.md'],
+    ['file', 'folder', 'in/x.crv', 'in/x.md/y.crv', 'out/x.md'],
+  ])('fails without a removal when a %s became a %s', (_, __, before, after, old) => {
+    const { run, remove, write, exists } = bundle({ ...FILES, [before]: 'X\n' });
     run();
-    rmSync(path('in/x.md'), { recursive: true });
-    write('in/x.crv', 'X\n');
-    expect(run()).toEqual(['x.md/y.md']);
-    expect(readFileSync(path('out/x.md'), 'utf8')).toContain('X');
-    remove('in/x.crv');
-    write('in/x.md/y.crv', 'Y\n');
-    expect(run()).toEqual(['x.md']);
-    expect(run()).toEqual([]);
+    remove(before, 'in/sub/b.crv');
+    write(after, 'X\n');
+    expect(() => run()).toThrow();
+    expect(exists(old) && exists('out/sub/b.md')).toBe(true);
   });
 
-  it('does not replace a folder that holds a file of someone else', () => {
-    const { run, write, path, exists } = bundle({ 'in/a.crv': 'A\n', 'in/x.md/y.crv': 'Y\n' });
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('keeps the documents of a linked folder that cannot be reached', () => {
+    const { run, path } = bundle(FILES);
     run();
-    write('out/x.md/own.txt', 'mine');
-    rmSync(path('in/x.md'), { recursive: true });
-    write('in/x.crv', 'X\n');
-    expect(() => run()).toThrow();
-    expect(exists('out/x.md/own.txt') && exists('out/x.md/y.md')).toBe(true);
+    renameSync(path('in/sub'), path('sub'));
+    symlinkSync(path('sub'), path('in/sub'));
+    chmodSync(path('sub'), 0);
+    const removed = run();
+    chmodSync(path('sub'), 0o755);
+    renameSync(path('sub'), path('elsewhere'));
+    expect([removed, run()]).toEqual([[], []]);
+  });
+
+  it('keeps the image of a kept document that is itself a link', () => {
+    const { run, path } = bundle(FILES);
+    run();
+    renameSync(path('in/sub'), path('sub'));
+    symlinkSync(path('sub'), path('in/sub'));
+    renameSync(path('out/sub/b.md'), path('b.md'));
+    symlinkSync(path('b.md'), path('out/sub/b.md'));
+    expect([run(), run()]).toEqual([[], []]);
   });
 
   it('keeps a document that another export wrote while this one ran', () => {

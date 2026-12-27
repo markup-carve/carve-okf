@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { listMdFiles, toPosix } from './files.js';
 import { RESERVED_FILES } from './import.js';
@@ -45,7 +45,19 @@ function stamp(path: string): string | undefined {
 /** Whether `path` is a file, not a link to one. */
 const isPlainFile = (path: string): boolean => attempt(() => lstatSync(path).isFile()) ?? false;
 
-const isFile = (path: string): boolean => attempt(() => statSync(path).isFile()) ?? false;
+const isLink = (path: string): boolean => attempt(() => lstatSync(path).isSymbolicLink()) ?? false;
+
+/** False only where `file` is known to be missing below `dir`, not where it cannot be looked at or a link leads nowhere. */
+function mayExist(dir: string, file: string): boolean {
+  try {
+    statSync(join(dir, file));
+    return true;
+  } catch (error) {
+    if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return true;
+    const parts = file.split('/');
+    return parts.map((_, i) => join(dir, ...parts.slice(0, i + 1))).some((path) => isLink(path) && attempt(() => statSync(path)) === undefined);
+  }
+}
 
 /** False only for what is known to be no file, such as a directory or a pipe, not for what cannot be looked at. */
 const mayBeFile = (path: string): boolean => attempt(() => statSync(path).isFile()) ?? stamp(path) !== undefined;
@@ -114,9 +126,7 @@ export class BundleFiles {
   /** The state at the start of the export; a file written since then belongs to an export that ran beside this one. */
   private readonly stamps = new Map<string, string | undefined>();
   private readonly listed: Map<string, string>;
-  private readonly shared: Set<string>;
   private readonly text: string | undefined;
-  private readonly replaced: string[] = [];
 
   constructor(
     private readonly inDir: string,
@@ -126,8 +136,6 @@ export class BundleFiles {
     this.text = place && manifestText(place.root);
     const inputs = place ? readManifest(place.root) : new Map<string, Map<string, string>>();
     this.listed = inputs.get(place?.key ?? '') ?? new Map();
-    inputs.delete(place?.key ?? '');
-    this.shared = new Set([...inputs.values()].flatMap((other) => [...other.keys()]));
     if (place) for (const file of this.listed.keys()) this.stamps.set(file, stamp(join(place.root, file)));
   }
 
@@ -136,43 +144,6 @@ export class BundleFiles {
     const path = join(root, file);
     const before = this.stamps.get(file);
     return before !== undefined && before === stamp(path) && isPlainFile(path) && attempt(() => realpathSync(dirname(path))) === dirname(path) && contentHash(path) === hash;
-  }
-
-  /** Runs `write`; where an unchanged older file or folder of such files is in the way, replaces it. */
-  write(file: string, write: () => void): void {
-    try {
-      write();
-    } catch (error) {
-      if (!this.makeWay(file)) throw error;
-      write();
-    }
-  }
-
-  private makeWay(file: string): boolean {
-    const place = locate(this.inDir, this.outDir);
-    if (!place) return false;
-    const { root } = place;
-    const files: string[] = [];
-    const folders: string[] = [];
-    const parts = file.split('/');
-    const blocking = parts.slice(1).map((_, i) => parts.slice(0, i + 1).join('/')).find((parent) => isPlainFile(join(root, parent)));
-    if (blocking !== undefined) files.push(blocking);
-    else if (attempt(() => lstatSync(join(root, file)).isDirectory())) {
-      const walk = (folder: string): void => {
-        folders.push(folder);
-        for (const entry of readdirSync(join(root, folder), { withFileTypes: true })) {
-          if (entry.isDirectory()) walk(`${folder}/${entry.name}`);
-          else files.push(`${folder}/${entry.name}`);
-        }
-      };
-      walk(file);
-    }
-    if (files.length === 0 && folders.length === 0) return false;
-    if (!files.every((old) => !this.shared.has(old) && this.isUnchanged(root, old, this.listed.get(old) ?? ''))) return false;
-    for (const old of files) unlinkSync(join(root, old));
-    for (const folder of folders.reverse()) rmdirSync(join(root, folder));
-    this.replaced.push(...files);
-    return true;
   }
 
   /**
@@ -200,6 +171,7 @@ export class BundleFiles {
     }
 
     // Read again, since another export may have ended in the meantime.
+    const text = manifestText(root);
     const inputs = readManifest(root);
     const listed = [...(inputs.get(key) ?? [])];
     inputs.delete(key);
@@ -217,7 +189,7 @@ export class BundleFiles {
     const others = [...inputs.values()].flatMap((other) => [...other.keys()]);
     const current = new Set([...own, ...others.map((file) => identity(join(root, file)))]);
     const linked = new Set(others.filter((file) => !isPlainFile(join(root, file))).map((file) => identity(join(root, file))));
-    const isKept = manifestText(root) !== this.text || written.every((file) => RESERVED_FILES.has(file));
+    const isKept = text !== this.text || written.every((file) => RESERVED_FILES.has(file));
     // Documents first, since a removed one no longer shows its images.
     let readings: string[] | undefined;
     let isRead = false;
@@ -230,13 +202,13 @@ export class BundleFiles {
       // One that cannot be read now stays listed, so that a later export can tell.
       if (now === undefined && isPlainFile(path)) files.set(file, hash);
       if (now !== hash) continue;
-      if (isKept || linked.has(id) || !this.isUnchanged(root, file, hash) || (isDocument(file) && isFile(join(input, file.replace(/\.md$/, '.crv'))))) {
-        if (isPlainFile(path) && attempt(() => realpathSync(dirname(path))) === dirname(path)) files.set(file, hash);
+      if (isKept || linked.has(id) || !this.isUnchanged(root, file, hash) || (isDocument(file) && mayExist(input, file.replace(/\.md$/, '.crv')))) {
+        files.set(file, hash);
         continue;
       }
       if (current.has(id)) continue;
       if (!isDocument(file)) {
-        if (!isRead) readings = documentReadings(root, [...written, ...others].filter((name) => mayBeFile(join(root, name))));
+        if (!isRead) readings = documentReadings(root, [...written, ...others, ...listed.map(([name]) => name).filter(isDocument)].filter((name) => mayBeFile(join(root, name))));
         isRead = true;
         if (!readings || readings.some((text) => names(text, basename(file)))) {
           files.set(file, hash);
@@ -253,14 +225,15 @@ export class BundleFiles {
     }
 
     const path = join(root, MANIFEST_FILE);
-    if (isPlainFile(path) || stamp(path) === undefined) {
+    // Where another export stored its list just now, that one stays.
+    if ((isPlainFile(path) || stamp(path) === undefined) && manifestText(root) === text) {
       const stored = [...inputs.set(key, files)].filter(([, listing]) => listing.size > 0).sort(([a], [b]) => (a < b ? -1 : 1));
       const byInput = Object.fromEntries(stored.map(([name, listing]) => [name, Object.fromEntries(listing)]));
       // Replaced as a whole, so that no other export reads half of it.
-      const temporary = `${path}.${process.pid}.tmp`;
+      const temporary = `${path}.${randomUUID()}.tmp`;
       writeFileSync(temporary, `${JSON.stringify({ version: VERSION, inputs: byInput }, null, 2)}\n`, 'utf8');
       renameSync(temporary, path);
     }
-    return [...this.replaced.filter((file) => !writtenPaths.has(file)), ...removed].sort();
+    return removed.sort();
   }
 }

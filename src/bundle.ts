@@ -138,10 +138,8 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
     const { fm, injected } = conceptFrontMatter(p.meta, defaultType);
     const out = `${renderFrontMatter(fm)}\n${markdown.trimEnd()}\n`;
     const outPath = join(outDir, `${p.slug}.md`);
-    bundleFiles.write(`${p.slug}.md`, () => {
-      mkdirSync(dirname(outPath), { recursive: true });
-      writeFileSync(outPath, out, 'utf8');
-    });
+    mkdirSync(dirname(outPath), { recursive: true });
+    writeFileSync(outPath, out, 'utf8');
 
     concepts.push({
       file: p.file,

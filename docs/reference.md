@@ -62,8 +62,9 @@ output directory; keep it with the bundle. These files stay:
 - all files when `.carve-okf.json` is missing or damaged, or comes from an older
   version, or when the output directory is the input directory or contains it
 
-An export that fails removes nothing. Where a folder of listed files stands in the
-place of a new file, or the reverse, the new one replaces it. Empty directories stay. Several input directories can share an output
+An export that fails removes nothing. It also fails where a directory of the bundle
+stands in the place of a new file, or the reverse; delete that one first. Empty
+directories stay. Several input directories can share an output
 directory. A file that two of them write belongs to the one exported last, and
 `index.md` and `log.md` describe that one. Input directories are told apart by their
 path relative to the output directory, so after you rename or move one of them alone,
