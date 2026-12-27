@@ -98,9 +98,11 @@ function runImport(argv: string[]): void {
   w('=== carve-okf import report ===');
   for (const c of report.concepts) {
     w(`\n[${c.file}] -> ${c.slug}.crv`);
-    if (!c.diagnostics.length && !c.unresolvedLinks.length) w('  imported cleanly');
+    if (!c.diagnostics.length && !c.unresolvedLinks.length && !c.assetsMissing.length) w('  imported cleanly');
     for (const d of c.diagnostics) w(`  - ${d.severity} ${d.code}: ${d.message}`);
     for (const href of c.unresolvedLinks) w(`  - unresolved link: ${href}`);
+    for (const m of c.assetsMissing) w(`  - missing asset: ${m}`);
+    for (const a of c.assetsCopied) w(`  - copied asset: ${a}`);
   }
   w(`\nWrote ${report.concepts.length} Carve file(s) to ${positional[1]}/`);
 }

@@ -15,7 +15,7 @@ export function unescapeDestination(raw: string): string {
   return raw.replace(/^<(.*)>$/, '$1').replace(/\\([!-/:-@[-`{-~])/g, '$1');
 }
 
-export function decode(path: string): string {
+function decode(path: string): string {
   try {
     return decodeURIComponent(path);
   } catch {
@@ -60,6 +60,11 @@ export function resolveDestination<T>(href: string, find: (path: string) => T | 
 export function encodePath(path: string): string {
   return path
     .replace(/[%#?\s()<>\\"`]|&(?=#?\w+;)/g, (c) => (c === '(' ? '%28' : c === ')' ? '%29' : encodeURIComponent(c)));
+}
+
+/** Percent-encodes the characters of a whole destination that end it in Markdown source. */
+export function encodeSpecial(href: string): string {
+  return href.replace(/[\s()<>\\]/g, (c) => (c === '(' ? '%28' : c === ')' ? '%29' : encodeURIComponent(c)));
 }
 
 const LITERAL_CONSTRUCTS = new Set(['codeText', 'codeFenced', 'codeIndented', 'htmlFlow', 'htmlText']);

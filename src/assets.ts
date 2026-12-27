@@ -1,7 +1,8 @@
 import { copyFileSync, mkdirSync, statSync } from 'node:fs';
-import { basename, extname, join, resolve as resolvePath } from 'node:path';
+import { basename, dirname, extname, join, posix, resolve as resolvePath } from 'node:path';
 import type { DocumentNode } from '@markup-carve/carve';
-import { DEST, encodePath, isExternal, replaceOutsideCode, resolveDestination, unescapeDestination } from './destinations.js';
+import { DEST, destinationPath, encodePath, encodeSpecial, isExternal, replaceOutsideCode, resolveDestination, unescapeDestination } from './destinations.js';
+import { resolveBundlePath } from './links.js';
 import { childLists, type Tree } from './profile.js';
 
 /**
@@ -86,23 +87,70 @@ function placeAsset(dest: string, srcDir: string, outDir: string, registry: Asse
   return `/assets/${encodePath(name)}${hit.suffix}`;
 }
 
-/** {@link copyAssets} on the tree the Markdown is written from, changed in place, so code is never touched. */
-export function copyTreeAssets(tree: DocumentNode, srcDir: string, outDir: string, registry: AssetRegistry): Omit<AssetResult, 'markdown'> {
-  const result = { copied: [], missing: [] };
-  const place = (dest: string): string => placeAsset(dest, srcDir, outDir, registry, result) ?? dest;
+/** Gives every image of the tree the destination `place` returns for its own. */
+function placeImages(tree: DocumentNode, place: (dest: string) => string): void {
   const definitions = new Map<unknown, Tree>();
-  const keyed = new Set<unknown>();
+  const keyed: Tree[] = [];
   const walk = (node: Tree): void => {
-    if (node.type === 'link_reference_definition' && !definitions.has(node.key)) definitions.set(node.key, node);
-    if (node.type === 'image' && node.src) {
-      if (node.key) keyed.add(node.key);
-      else node.src = place(node.src as string);
-    }
+    if (node.type === 'link_reference_definition') {
+      if (!definitions.has(node.key)) definitions.set(node.key, node);
+    } else if ((node.type === 'image' || node.type === 'link') && node.key) keyed.push(node);
+    else if (node.type === 'image' && node.src) node.src = place(node.src as string);
     for (const [, list] of childLists(node)) list.forEach(walk);
   };
   walk(tree as unknown as Tree);
-  // An image with a key is written with the destination of its definition.
-  for (const [key, definition] of definitions) if (keyed.has(key)) definition.href = place(definition.href as string);
+  // An image with a key repeats the destination of its definition, and so do links with that key.
+  const shown = new Set(keyed.filter((node) => node.type === 'image').map((node) => node.key));
+  for (const [key, definition] of definitions) if (shown.has(key)) definition.href = place(definition.href as string);
+  for (const node of keyed) {
+    const definition = definitions.get(node.key);
+    if (definition) node[node.type === 'image' ? 'src' : 'href'] = definition.href;
+  }
+}
+
+/**
+ * Copies the bundle images an imported document shows to the same path below `outDir` and makes
+ * their destinations relative to the document. A path that leaves the bundle counts as missing.
+ *
+ * @param dir    The document's bundle directory.
+ * @param placed Bundle paths copied so far, shared by the documents of one import.
+ */
+export function copyBundleAssets(
+  tree: DocumentNode,
+  okfDir: string,
+  outDir: string,
+  dir: string,
+  placed: Set<string>,
+): Omit<AssetResult, 'markdown'> {
+  const result = { copied: [] as string[], missing: [] as string[] };
+  placeImages(tree, (dest) => {
+    if (isExternal(dest) || dest.startsWith('#') || /\.(?:crv|md)$/.test(destinationPath(dest))) return dest;
+    const hit = resolveDestination(dest, (path) => {
+      const target = resolveBundlePath(dir, path);
+      return !target.startsWith('../') && isFile(join(okfDir, target)) ? target : undefined;
+    });
+    if (!hit) {
+      result.missing.push(dest);
+      return dest;
+    }
+    const target = hit.found;
+    if (!placed.has(target)) {
+      placed.add(target);
+      result.copied.push(target);
+      const from = resolvePath(okfDir, target);
+      const to = resolvePath(outDir, target);
+      mkdirSync(dirname(to), { recursive: true });
+      if (from !== to) copyFileSync(from, to);
+    }
+    return `${encodePath(posix.relative(dir, target))}${hit.suffix}`;
+  });
+  return result;
+}
+
+/** {@link copyAssets} on the tree the Markdown is written from, changed in place, so code is never touched. */
+export function copyTreeAssets(tree: DocumentNode, srcDir: string, outDir: string, registry: AssetRegistry): Omit<AssetResult, 'markdown'> {
+  const result = { copied: [], missing: [] };
+  placeImages(tree, (dest) => placeAsset(dest, srcDir, outDir, registry, result) ?? dest);
   return result;
 }
 
@@ -120,7 +168,7 @@ export function copyAssets(markdown: string, srcDir: string, outDir: string, reg
   const result = { copied: [], missing: [] };
   const out = replaceOutsideCode(markdown, IMAGE_RE, (whole, alt, dest, title = '') => {
     const placed = placeAsset(unescapeDestination(dest), srcDir, outDir, registry, result);
-    return placed === null ? whole : `![${alt}](${placed}${title})`;
+    return placed === null ? whole : `![${alt}](${encodeSpecial(placed)}${title})`;
   });
   return { markdown: out, ...result };
 }
