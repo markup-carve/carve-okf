@@ -135,6 +135,48 @@ describe('includes', () => {
     expect(report.concepts.flatMap((c) => c.assetsMissing)).toEqual([]);
   });
 
+  it('reads the caption of a code include in the including file, once', () => {
+    const files = {
+      'a.crv': '{{ sub/code.txt @code }}\n^ [doc](doc.crv) [gone](gone.crv)\n',
+      'sub/code.txt': 'code\n',
+      'doc.crv': 'x\n',
+      'sub/doc.crv': 'y\n',
+    };
+    const { read, report } = exported(files);
+    expect(read('a.md')).toContain('[doc](/doc.md)');
+    expect(report.concepts[0].unresolvedLinks).toEqual(['gone.crv']);
+    const table = exported({ ...files, 'a.crv': '{{ sub/data.csv }}\n^ [doc](doc.crv)\n', 'sub/data.csv': 'a,b\n1,2\n' });
+    expect(table.read('a.md')).toContain('[doc](/doc.md)');
+    expect(exported(files, { strict: true }).read('a.md').match(/\[doc\]/g)).toHaveLength(1);
+  });
+
+  it('leaves out definitions that the selected part of a file does not use', () => {
+    const { read, report } = exported({
+      'a.crv': '{{ sub/part.crv#A }}\n',
+      'sub/part.crv':
+        '= A\n\nText[^a] [l][k]\n\n= B\n\nX[^b]\n\n[^a]: Note a[^c]\n\n[^b]: Note b[^d] ![p](none.png)\n\n[^c]: Note c\n\n[^d]: Note d\n\n[k]: https://x.y/z\n\n[m]: gone.crv\n',
+    });
+    expect(read('a.md')).toContain('Text[^a] [l](https://x.y/z)\n\n[^a]: Note a[^c]\n[^c]: Note c\n');
+    expect(read('a.md')).not.toMatch(/Note [bd]/);
+    expect([report.concepts[0].unresolvedLinks, report.concepts[0].assetsMissing]).toEqual([[], []]);
+  });
+
+  it('resolves an escaped slash as the included file does on its own', () => {
+    const { read } = exported({
+      'a.crv': '{{ sub/part.crv }}\n',
+      'sub/part.crv': '[x](a%2Fb/../doc.crv)\n',
+      'sub/doc.crv': 'x\n',
+      'sub/a/doc.crv': 'y\n',
+    });
+    expect(read('sub/part.md')).toContain('[x](/sub/a/doc.md)');
+    expect(read('a.md')).toContain('[x](/sub/a/doc.md)');
+  });
+
+  it('keeps footnotes apart whose keys GFM takes for one', () => {
+    const { read } = exported({ 'a.crv': 'A[^straße]\n\n[^straße]: One\n\n{{ b.crv }}\n', 'b.crv': 'B[^STRASSE]\n\n[^STRASSE]: Two\n' });
+    expect(read('a.md')).toContain('B[^STRASSE-2]\n');
+  });
+
   it('keeps footnotes apart whose keys differ only in case', () => {
     const { read } = exported({ 'a.crv': 'A[^A]\n\n[^A]: One\n\n{{ b.crv }}\n', 'b.crv': 'B[^a]\n\n[^a]: Two\n' });
     expect(read('a.md')).toContain('A[^A]\n\nB[^a-2]\n');
