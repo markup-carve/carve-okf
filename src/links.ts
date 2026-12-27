@@ -8,6 +8,7 @@ import {
   encodePath,
   encodeSpecial,
   isExternal,
+  relativeDestination,
   replaceFragment,
   replaceOutsideCode,
   resolveDestination,
@@ -150,7 +151,7 @@ function reportedPath(href: string): string {
 // round-trips to a bare `foo.crv` at the root and a relative `../foo.crv`
 // across directories, regardless of the OKF link's rooted or relative form.
 function carveReference(target: string, dir: string): string {
-  return encodePath(posix.relative(dir, `${target.slice(0, -'.md'.length)}.crv`));
+  return relativeDestination(dir, `${target.slice(0, -'.md'.length)}.crv`);
 }
 
 /** Calls `visit` for each link, image and definition; `own` is false where the destination repeats that of a definition. */
@@ -180,17 +181,18 @@ export function rewriteTreeLinksToCarve(
 }
 
 // Every place a destination can stand in Markdown source, and some where none does; a lookahead, so that places may overlap.
-const POSSIBLE_DEST_RE = new RegExp(`\\](?:\\(|:)(?=([\\s>]*)(${DEST})?(\\()?)`, 'g');
+const POSSIBLE_DEST_RE = new RegExp(`\\](?:\\(|:)(?=([\\s>]*)(${DEST})?([ \\t\\r\\n)]|$)?)`, 'g');
 
 /** The `.md` destinations that name no file of the bundle; the body is parsed only when a scan of its text finds a suspect. */
 export function danglingLinks(markdown: string, mdPaths: Set<string>, dir: string): string[] {
   const isDangling = (href: string): boolean => markdownTarget(href, mdPaths, dir) === 'unresolved';
   const suspects: string[] = [];
   let unsure = false;
-  for (const [, gap, dest = '', nested] of markdown.matchAll(POSSIBLE_DEST_RE)) {
-    if (!nested && !gap && !/md$|md[?#>]|[%&\\]/.test(dest)) continue;
+  for (const [, gap, dest = '', end] of markdown.matchAll(POSSIBLE_DEST_RE)) {
+    // Without an end the destination holds something the pattern does not know.
+    unsure ||= end === undefined || gap.includes('>') || /&#?\w+;/.test(dest);
+    if (!gap && !/md$|md[?#>]|[%\\]/.test(dest)) continue;
     if (isDangling(unescapeDestination(dest))) suspects.push(unescapeDestination(dest));
-    else unsure ||= nested !== undefined || gap.includes('>') || /&#?\w+;/.test(dest);
   }
   if (!suspects.length && !unsure) return [];
   const dangling: string[] = [];

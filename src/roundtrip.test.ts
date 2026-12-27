@@ -110,6 +110,8 @@ describe('validate links', () => {
   it.each([
     ['[x](<no file.md>)', 'no%20file.md'],
     ['Example [1]: [x](no.md)', 'no.md'],
+    ['[x](<a\\>b.md>)', 'a>b.md'],
+    ['[x](a\u00a0b.md)', 'a\u00a0b.md'],
     ['[x](no\\(1\\).md)', 'no(1).md'],
     ['[x](a((b)).md)', 'a((b)).md'],
     ['[x](no&#46;md)', 'no.md'],
@@ -137,6 +139,24 @@ describe('import destinations', () => {
     const body = '[1](b.md?v=1#two-words) [2](b.md#two-words?x=1) [3](b.md#abc\\))\n';
     const { read } = imported({ 'a.md': concept(body), 'b.md': concept('# Two Words\n') });
     expect(read('a.crv')).toBe('[1](b.crv?v=1#Two-Words) [2](b.crv#two-words?x=1) [3](b.crv#abc\\))\n');
+  });
+
+  it('leaves an indented code block in a quote alone', () => {
+    const body = '>     [x](a.md?x=1)\n';
+    expect(rewriteLinksToCarve(body, new Set(['a.md'])).markdown).toBe(body);
+  });
+
+  it('keeps an empty fragment and compares anchors in NFC', () => {
+    const { read } = imported({
+      'a.md': concept('[top](b.md#) [c](b.md#cafe%CC%81)\n'),
+      'b.md': concept('# Main\n\n## \u{1F680}\n\n## Cafe\u0301\n'),
+    });
+    expect(read('a.crv')).toBe('[top](b.crv#) [c](b.crv#Caf\u00e9)\n');
+  });
+
+  it('keeps a name with a colon from reading as a URL scheme', () => {
+    const { read } = imported({ 'a.md': concept('![x](./img:fig.png) [y](/c:d.md)\n'), 'c:d.md': concept('x\n'), 'img:fig.png': 'P' });
+    expect(read('a.crv')).toBe('![x](./img:fig.png) [y](./c:d.crv)\n');
   });
 
   it('writes a destination that needs quoting as one destination', () => {

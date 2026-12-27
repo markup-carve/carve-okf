@@ -1,7 +1,7 @@
 import { copyFileSync, mkdirSync, statSync } from 'node:fs';
-import { basename, dirname, extname, join, posix, resolve as resolvePath } from 'node:path';
+import { basename, dirname, extname, join, resolve as resolvePath } from 'node:path';
 import type { DocumentNode } from '@markup-carve/carve';
-import { DEST, destinationPath, encodePath, encodeSpecial, isExternal, replaceOutsideCode, resolveDestination, unescapeDestination } from './destinations.js';
+import { DEST, destinationPath, encodePath, encodeSpecial, isExternal, relativeDestination, replaceOutsideCode, resolveDestination, unescapeDestination } from './destinations.js';
 import { resolveBundlePath } from './links.js';
 import { childLists, type Tree } from './profile.js';
 
@@ -142,7 +142,7 @@ export function copyBundleAssets(
       mkdirSync(dirname(to), { recursive: true });
       if (from !== to) copyFileSync(from, to);
     }
-    return `${encodePath(posix.relative(dir, target))}${hit.suffix}`;
+    return `${relativeDestination(dir, target)}${hit.suffix}`;
   });
   return result;
 }
