@@ -19,7 +19,8 @@ export interface DiagramFence {
 
 const FENCE_RE = /^(`{3,}|~{3,})[ \t]*([^\s`]*)/;
 const HTML_LINE_RE = /^ {0,3}<[a-z!?/]/im;
-const FENCE_ANYWHERE_RE = /(?:`{3,}|~{3,})[ \t]*([^\s`]*)/;
+// A fence at the start of a line or of a quote, a list item or a footnote on it.
+const NESTED_FENCE_RE = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t]|\[\^[^\]\s]+\]:)*(?:`{3,}|~{3,})[ \t]*([^\s`]*)/;
 
 /**
  * Find diagram fences in rendered Markdown, including fences nested in block
@@ -29,7 +30,7 @@ export function findDiagramFences(source: string): DiagramFence[] {
   const markdown = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const lines = markdown.split('\n');
   const fences = lines.flatMap((text, i) => {
-    const match = FENCE_ANYWHERE_RE.exec(text);
+    const match = NESTED_FENCE_RE.exec(text);
     return match ? [{ text, line: i + 1, lang: match[1].toLowerCase() }] : [];
   });
   if (!fences.some((fence) => DIAGRAM_LANGS.has(fence.lang))) return [];
@@ -63,11 +64,13 @@ function unnestedOpeners(fences: { text: string; line: number }[]): DiagramFence
 
 /** The openers as the Markdown parser sees them, which knows where a container ends. */
 function parsedOpeners(markdown: string, fences: DiagramFence[]): DiagramFence[] {
-  const bytes = Buffer.from(markdown, 'utf8');
+  // The line break in front keeps a leading `---` from opening front matter.
+  const body = `\n${markdown}`;
+  const bytes = Buffer.from(body, 'utf8');
   const openerLines = new Set<number>();
-  let line = 1;
+  let line = 0;
   let at = 0;
-  const starts = (importDocument(markdown, { from: 'gfm', constructs: true }).constructs ?? [])
+  const starts = (importDocument(body, { from: 'gfm', constructs: true }).constructs ?? [])
     .filter((construct) => construct.construct === 'codeFenced')
     .map((construct) => construct.range.startOffset)
     .sort((a, b) => a - b);

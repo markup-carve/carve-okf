@@ -67,6 +67,9 @@ describe('findDiagramFences', () => {
     [`> ${'~'.repeat(300)}mermaid\n`, [1]],
     ['> ~~~mermaid\r> ~~~\r> ~~~d2\r> ~~~\r', [1, 3]],
     ['~~~js\nx\n~~~\n<!--\n~~~mermaid\n~~~\n-->\n', []],
+    ['---\n\nDiagram: Example\n\n> ~~~mermaid\n> x\n> ~~~\n\n---\n', [5]],
+    ['x[^1]\n\n[^1]: ~~~mermaid\n    x\n    ~~~\n', [3]],
+    [`Use ~~~mermaid here.\n\n${'- '.repeat(300)}text\n`, []],
     ['~~~md\n~~~\u00a0\n~~~mermaid\n~~~\n', []],
   ])('agrees with the parser on %j', (md, lines) => {
     expect(findDiagramFences(md).map((fence) => fence.line)).toEqual(lines);
