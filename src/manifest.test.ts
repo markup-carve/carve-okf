@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { exportBundle } from './bundle.js';
 import { importBundle } from './import.js';
@@ -315,15 +315,19 @@ describe('an export whose input or bundle is not as expected', () => {
     expect(run()).toEqual(['assets/p.png', 'sub/b.md']);
   }, 20_000);
 
-  it('takes over the lock of a process that is gone', () => {
-    const { run, remove, manifest } = bundle(FILES);
+  it('takes over the lock of a process that is gone, but no other', () => {
+    const { run, remove, manifest, exists } = bundle(FILES);
     run();
     remove('in/sub/b.crv');
     const gone = spawnSync(process.execPath, ['-e', '']).pid;
-    writeFileSync(`${manifest}.lock`, String(gone));
-    utimesSync(`${manifest}.lock`, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
+    writeFileSync(`${manifest}.lock`, `${hostname()}\n${gone}\nx`);
     expect(run()).toEqual(['assets/p.png', 'sub/b.md']);
-  });
+    writeFileSync(`${manifest}.lock`, `${hostname()}\n${process.pid}\nx`);
+    expect(() => run()).toThrow('another run holds this lock');
+    writeFileSync(`${manifest}.lock`, `elsewhere\n${gone}\nx`);
+    expect(() => run()).toThrow('another run holds this lock');
+    expect(exists(`out/${MANIFEST_FILE}.lock`)).toBe(true);
+  }, 60_000);
 
   it('removes a document whose source became a folder', () => {
     const { run, remove, write } = bundle(FILES);

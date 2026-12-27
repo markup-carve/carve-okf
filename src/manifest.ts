@@ -167,7 +167,7 @@ export class BundleFiles {
   finish(written: string[], sources: Iterable<string>): string[] {
     const place = locate(this.inDir, this.outDir);
     if (!place) return [];
-    return withLock(join(place.root, `${MANIFEST_FILE}.lock`), () => this.update(place, written, sources)) ?? [];
+    return withLock(join(place.root, `${MANIFEST_FILE}.lock`), () => this.update(place, written, sources));
   }
 
   private update({ root, input, key }: Place, written: string[], sources: Iterable<string>): string[] {
@@ -223,6 +223,8 @@ export class BundleFiles {
         }
       }
       try {
+        // Another export writes its files before it waits for the lock.
+        if (stamp(path) !== this.stamps.get(file)) continue;
         unlinkSync(path);
         removed.push(file);
       } catch {
