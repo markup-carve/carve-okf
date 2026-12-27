@@ -37,7 +37,12 @@ function isRemote(dest: string): boolean {
 }
 
 function isFile(path: string): boolean {
-  return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    // A name no file can have, such as one with a null byte or over the length limit.
+    return false;
+  }
 }
 
 function assignName(abs: string, registry: AssetRegistry): string {
@@ -85,19 +90,19 @@ function placeAsset(dest: string, srcDir: string, outDir: string, registry: Asse
 export function copyTreeAssets(tree: DocumentNode, srcDir: string, outDir: string, registry: AssetRegistry): Omit<AssetResult, 'markdown'> {
   const result = { copied: [], missing: [] };
   const place = (dest: string): string => placeAsset(dest, srcDir, outDir, registry, result) ?? dest;
-  const definitions: Tree[] = [];
+  const definitions = new Map<unknown, Tree>();
   const keyed = new Set<unknown>();
   const walk = (node: Tree): void => {
-    if (node.type === 'link_reference_definition') definitions.push(node);
+    if (node.type === 'link_reference_definition' && !definitions.has(node.key)) definitions.set(node.key, node);
     if (node.type === 'image' && node.src) {
-      if (node.key) keyed.add(node.src);
+      if (node.key) keyed.add(node.key);
       else node.src = place(node.src as string);
     }
     for (const [, list] of childLists(node)) list.forEach(walk);
   };
   walk(tree as unknown as Tree);
   // An image with a key is written with the destination of its definition.
-  for (const definition of definitions) if (keyed.has(definition.href)) definition.href = place(definition.href as string);
+  for (const [key, definition] of definitions) if (keyed.has(key)) definition.href = place(definition.href as string);
   return result;
 }
 

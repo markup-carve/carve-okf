@@ -6,6 +6,7 @@ import {
   destinationPath,
   encodePath,
   isExternal,
+  replaceFragment,
   replaceOutsideCode,
   resolveDestination,
   splitDestination,
@@ -82,8 +83,7 @@ export function rewriteTreeLinks(tree: DocumentNode, ctx: TreeLinkContext): stri
     if (target === 'unresolved') unresolved.push(splitDestination(href as string).path);
     if (target === null || target === 'unresolved') return;
     const { slug, suffix } = target;
-    const anchor = suffix.startsWith('#') ? ctx.anchor(slug, destinationPath(suffix.slice(1))) : undefined;
-    node[field] = `/${encodePath(slug)}.md${anchor === undefined ? suffix : `#${anchor}`}`;
+    node[field] = `/${encodePath(slug)}.md${replaceFragment(suffix, (id) => ctx.anchor(slug, id))}`;
   };
   const walk = (node: Tree, inLink: boolean): void => {
     // A link with a key is written with the destination of its definition.
@@ -128,6 +128,11 @@ export function rewriteLinks(markdown: string, ctx: LinkContext): LinkRewriteRes
 // `#fragment` and `"title"`.
 const MD_LINK_RE = /(!?)\]\((\/?)([^)\s"#]+?\.md)(#[^)\s"]*)?(\s+"[^"]*")?\)/g;
 
+/** The bundle file a `.md` link names, as written or percent-encoded. */
+export function bundleFile(dir: string, file: string, mdPaths: Set<string>): string | undefined {
+  return [file, destinationPath(file)].map((path) => resolveTarget(dir, path)).find((path) => mdPaths.has(path));
+}
+
 /**
  * Rewrite OKF `.md` links back to Carve `.crv` links (the inverse of
  * {@link rewriteLinks}). Root-relative, bare, dot-relative and nested forms map
@@ -140,8 +145,8 @@ const MD_LINK_RE = /(!?)\]\((\/?)([^)\s"#]+?\.md)(#[^)\s"]*)?(\s+"[^"]*")?\)/g;
 export function rewriteLinksToCarve(markdown: string, mdPaths: Set<string>, dir = ''): LinkRewriteResult {
   const unresolved: string[] = [];
   const out = markdown.replace(MD_LINK_RE, (whole, bang: string, rooted: string, file: string, frag = '', title = '') => {
-    const target = rooted ? posix.normalize(file) : resolveTarget(dir, file);
-    if (!mdPaths.has(target)) {
+    const target = bundleFile(rooted ? '' : dir, file, mdPaths);
+    if (target === undefined) {
       unresolved.push(file);
       return whole;
     }
@@ -149,7 +154,7 @@ export function rewriteLinksToCarve(markdown: string, mdPaths: Set<string>, dir 
     // Carve cross-references are relative to the referring file, so a link
     // round-trips to a bare `foo.crv` at the root and a relative `../foo.crv`
     // across directories, regardless of the OKF link's rooted or relative form.
-    const ref = posix.relative(dir, carve) || carve;
+    const ref = encodePath(posix.relative(dir, carve) || carve);
     return `${bang}](${ref}${frag}${title})`;
   });
   return { markdown: out, unresolved };

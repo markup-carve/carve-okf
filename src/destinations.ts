@@ -29,6 +29,13 @@ export function splitDestination(href: string): { path: string; suffix: string }
   return cut < 0 ? { path: href, suffix: '' } : { path: href.slice(0, cut), suffix: href.slice(cut) };
 }
 
+/** A `?query#fragment` with the fragment `replace` gives for the decoded one; unchanged when it gives none. */
+export function replaceFragment(suffix: string, replace: (fragment: string) => string | undefined): string {
+  const hash = suffix.indexOf('#');
+  const fragment = hash < 0 ? undefined : replace(decode(suffix.slice(hash + 1)));
+  return fragment === undefined ? suffix : `${suffix.slice(0, hash)}#${fragment}`;
+}
+
 /** The file name path a destination names: decoded, without query and fragment. */
 export function destinationPath(href: string): string {
   return decode(splitDestination(href).path);
@@ -58,17 +65,26 @@ export function encodePath(path: string): string {
 const LITERAL_CONSTRUCTS = new Set(['codeText', 'codeFenced', 'codeIndented', 'htmlFlow', 'htmlText']);
 const MAY_HOLD_LITERAL_RE = /`|~~~|^(?: {4}|\t)|<[a-z!?/]/im;
 
-/** Like `String.replace`, but leaves matches inside Markdown code and raw HTML as they are. */
+/** Like `String.replace` with a global pattern, but leaves matches inside Markdown code and raw HTML as they are. */
 export function replaceOutsideCode(markdown: string, re: RegExp, replacer: (...args: string[]) => string): string {
   if (!MAY_HOLD_LITERAL_RE.test(markdown)) return markdown.replace(re, replacer);
   let literals: { start: number; end: number }[] | undefined;
   let next = 0;
-  return markdown.replace(re, (...args) => {
+  let out = '';
+  let written = 0;
+  const scan = new RegExp(re);
+  for (let match = scan.exec(markdown); match; match = scan.exec(markdown)) {
     literals ??= literalRanges(markdown);
-    const at = args.find((arg) => typeof arg === 'number') as number;
-    while (next < literals.length && literals[next].end <= at) next += 1;
-    return next < literals.length && literals[next].start <= at ? args[0] : replacer(...args);
-  });
+    while (next < literals.length && literals[next].end <= match.index) next += 1;
+    if (next < literals.length && literals[next].start <= match.index) {
+      // The match may run past the literal text, so the scan goes on from its end.
+      scan.lastIndex = literals[next].end;
+      continue;
+    }
+    out += markdown.slice(written, match.index) + replacer(...match);
+    written = scan.lastIndex;
+  }
+  return out + markdown.slice(written);
 }
 
 function literalRanges(markdown: string): { start: number; end: number }[] {

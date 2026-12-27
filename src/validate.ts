@@ -3,6 +3,7 @@ import { join, posix } from 'node:path';
 import { splitFrontMatter } from './frontmatter.js';
 import { RESERVED_FILES } from './import.js';
 import { listMdFiles } from './files.js';
+import { bundleFile } from './links.js';
 
 export type IssueSeverity = 'error' | 'warning';
 
@@ -58,10 +59,8 @@ export function validateBundle(okfDir: string): ValidationReport {
     }
 
     for (const m of body.matchAll(MD_LINK_RE)) {
-      const rooted = m[1];
       const raw = m[2];
-      const target = rooted ? posix.normalize(raw) : posix.normalize(dir ? posix.join(dir, raw) : raw);
-      if (!present.has(target)) {
+      if (bundleFile(m[1] ? '' : dir, raw, present) === undefined) {
         issues.push({ severity: 'error', file, code: 'dangling-link', message: `link target ${raw} is not in the bundle` });
       }
     }

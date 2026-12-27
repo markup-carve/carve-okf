@@ -62,5 +62,14 @@ export function markdownAnchors(tree: DocumentNode): Map<string, string> {
   }));
   const written = toMarkdown({ type: 'document', astVersion: tree.astVersion, children: [...links, ...nodes] } as unknown as DocumentNode);
   const lines = written.output.split('\n').filter(Boolean);
-  return new Map(ids.map((id, i) => [id.normalize('NFC'), lines[i].slice('[x](#'.length, -1)]));
+  const taken = new Set<string>();
+  return new Map(
+    ids.map((id, i) => {
+      let anchor = lines[i].slice('[x](#'.length, -1);
+      // The writer counts equal headings only; GFM also skips a numbered anchor that another heading has.
+      while (taken.has(anchor)) anchor = anchor.replace(/(?:-(\d+))?$/, (_, n = 0) => `-${Number(n) + 1}`);
+      taken.add(anchor);
+      return [id.normalize('NFC'), anchor];
+    }),
+  );
 }
