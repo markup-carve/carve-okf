@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { afterEach, describe, expect, it } from 'vitest';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { exportBundle } from './bundle.js';
@@ -300,22 +300,29 @@ describe('an export whose input or bundle is not as expected', () => {
     expect([run(), run()]).toEqual([[], []]);
   });
 
-  it('removes nothing and empties the list when another export stores it at the same moment', () => {
-    const { run, remove, write, path, manifest, exists } = bundle({ ...FILES, 'other/c.crv': 'C\n' });
+  it('waits for another export that updates the list and removes nothing then', async () => {
+    const { run, remove, manifest, path, exists } = bundle(FILES);
     run();
     remove('in/sub/b.crv');
     const slow = new BundleFiles(path('in'), path('out'));
-    const parse = JSON.parse;
-    // The other list arrives right after this export has read the old one.
-    const spy = vi.spyOn(JSON, 'parse').mockImplementationOnce((text: string) => {
-      write(`out/${MANIFEST_FILE}`, `${text} `);
-      return parse(text) as unknown;
-    });
-    const removed = slow.finish(['index.md', 'log.md', 'a.md'], []);
-    spy.mockRestore();
-    expect(removed).toEqual([]);
-    expect(exists('out/sub/b.md')).toBe(true);
-    expect(JSON.parse(readFileSync(manifest, 'utf8'))).toEqual({ version: 2, inputs: {} });
+    writeFileSync(`${manifest}.lock`, String(process.pid));
+    const script = "const fs = require('fs'); setTimeout(() => { fs.appendFileSync(process.argv[1], ' '); fs.unlinkSync(process.argv[1] + '.lock'); }, 300)";
+    const other = spawn(process.execPath, ['-e', script, manifest]);
+    const ended = new Promise((done) => other.on('close', done));
+    expect(slow.finish(['index.md', 'log.md', 'a.md'], [])).toEqual([]);
+    await ended;
+    expect(exists(`out/${MANIFEST_FILE}.lock`)).toBe(false);
+    expect(run()).toEqual(['assets/p.png', 'sub/b.md']);
+  }, 20_000);
+
+  it('takes over the lock of a process that is gone', () => {
+    const { run, remove, manifest } = bundle(FILES);
+    run();
+    remove('in/sub/b.crv');
+    const gone = spawnSync(process.execPath, ['-e', '']).pid;
+    writeFileSync(`${manifest}.lock`, String(gone));
+    utimesSync(`${manifest}.lock`, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
+    expect(run()).toEqual(['assets/p.png', 'sub/b.md']);
   });
 
   it('removes a document whose source became a folder', () => {

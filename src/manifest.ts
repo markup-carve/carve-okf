@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { listMdFiles, toPosix } from './files.js';
 import { RESERVED_FILES } from './import.js';
+import { withLock } from './lock.js';
 
 /** Lists the files the exports of each input wrote, with a hash of their content, in the root of the bundle. */
 export const MANIFEST_FILE = '.carve-okf.json';
@@ -111,8 +112,14 @@ function names(text: string, name: string): boolean {
   return false;
 }
 
-/** Where the bundle is, and where the input is relative to it, so that both can move together. */
-function locate(inDir: string, outDir: string): { root: string; input: string; key: string } | undefined {
+/** Where the bundle and the input are; `key` leads from one to the other, so that both can move together. */
+interface Place {
+  root: string;
+  input: string;
+  key: string;
+}
+
+function locate(inDir: string, outDir: string): Place | undefined {
   const root = attempt(() => realpathSync(outDir));
   const input = attempt(() => realpathSync(inDir));
   // Exported into the input folder or one above it, a Markdown file may be the only copy left of its source.
@@ -160,8 +167,10 @@ export class BundleFiles {
   finish(written: string[], sources: Iterable<string>): string[] {
     const place = locate(this.inDir, this.outDir);
     if (!place) return [];
-    const { root, input, key } = place;
+    return withLock(join(place.root, `${MANIFEST_FILE}.lock`), () => this.update(place, written, sources)) ?? [];
+  }
 
+  private update({ root, input, key }: Place, written: string[], sources: Iterable<string>): string[] {
     const used = new Set([...sources].map(identity));
     const files = new Map<string, string>();
     for (const file of [...written].sort()) {
@@ -170,7 +179,6 @@ export class BundleFiles {
     }
 
     // Read again, since another export may have ended in the meantime.
-    const text = manifestText(root);
     const inputs = readManifest(root);
     const listed = [...(inputs.get(key) ?? [])];
     inputs.delete(key);
@@ -188,7 +196,7 @@ export class BundleFiles {
     const others = [...inputs.values()].flatMap((other) => [...other.keys()]);
     const current = new Set([...own, ...others.map((file) => identity(join(root, file)))]);
     const linked = new Set(others.filter((file) => !isPlainFile(join(root, file))).map((file) => identity(join(root, file))));
-    const isKept = text !== this.text || written.every((file) => RESERVED_FILES.has(file));
+    const isKept = manifestText(root) !== this.text || written.every((file) => RESERVED_FILES.has(file));
     // Documents first, since a removed one no longer shows its images.
     let readings: string[] | undefined;
     let isRead = false;
@@ -214,11 +222,6 @@ export class BundleFiles {
           continue;
         }
       }
-      // Another export may just have claimed the file.
-      if (manifestText(root) !== text) {
-        files.set(file, hash);
-        continue;
-      }
       try {
         unlinkSync(path);
         removed.push(file);
@@ -230,9 +233,7 @@ export class BundleFiles {
 
     const path = join(root, MANIFEST_FILE);
     if (isPlainFile(path) || stamp(path) === undefined) {
-      // Where another export stored its list just now, neither list is right, and an empty one removes nothing.
-      const all = manifestText(root) === text ? inputs.set(key, files) : new Map<string, Map<string, string>>();
-      const stored = [...all].filter(([, listing]) => listing.size > 0).sort(([a], [b]) => (a < b ? -1 : 1));
+      const stored = [...inputs.set(key, files)].filter(([, listing]) => listing.size > 0).sort(([a], [b]) => (a < b ? -1 : 1));
       const byInput = Object.fromEntries(stored.map(([name, listing]) => [name, Object.fromEntries(listing)]));
       // Replaced as a whole, so that no other export reads half of it.
       const temporary = `${path}.${randomUUID()}.tmp`;
