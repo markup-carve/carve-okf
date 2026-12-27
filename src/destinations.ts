@@ -15,7 +15,7 @@ export function unescapeDestination(raw: string): string {
   return raw.replace(/^<(.*)>$/, '$1').replace(/\\([!-/:-@[-`{-~])/g, '$1');
 }
 
-function decode(path: string): string {
+export function decode(path: string): string {
   try {
     return decodeURIComponent(path);
   } catch {
@@ -41,13 +41,13 @@ export function destinationPath(href: string): string {
   return decode(splitDestination(href).path);
 }
 
-/** Finds the file a destination names; a name that itself holds `#`, `?` or `%` is tried before the URL reading. */
+/** Finds the file a destination names; a name that itself holds `#`, `?` or `%` is tried after the URL reading. */
 export function resolveDestination<T>(href: string, find: (path: string) => T | undefined): { found: T; suffix: string } | null {
   const { path, suffix } = splitDestination(href);
   const readings = [
-    { path: href, suffix: '' },
     { path: decode(path), suffix },
     { path, suffix },
+    { path: href, suffix: '' },
   ];
   for (const reading of readings) {
     const found = reading.path ? find(reading.path) : undefined;

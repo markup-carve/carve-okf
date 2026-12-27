@@ -111,6 +111,11 @@ describe('export resolves file names a URL has to encode', () => {
     );
   });
 
+  it('reads a destination as a URL before it reads it as a file name', () => {
+    const { body } = exported({ 'A#B.crv': 'x\n', 'A%23B.crv': 'x\n', 'z.crv': '[1](A%23B.crv) [2](A%2523B.crv)\n' });
+    expect(body('z.md')).toBe('[1](/A%23B.md) [2](/A%2523B.md)\n');
+  });
+
   it('reports a missing target with parentheses and ignores an external one', () => {
     const { concept } = exported({ 'a.crv': '[x](no(b).crv) [y](https://example.org/a.crv)\n' });
     expect(concept('a').unresolvedLinks).toEqual(['no(b).crv']);
@@ -152,6 +157,14 @@ describe('cross-document heading links', () => {
       'b.crv': '{#pin}\n= Introduction\n\n= Sec\n\n= Sec-1\n\n= Sec\n',
     });
     expect(body('a.md')).toBe('[q](/b.md?v=1#introduction) [1](/b.md#sec) [2](/b.md#sec-1) [3](/b.md#sec-2)\n');
+  });
+
+  it('numbers the anchors as GFM does', () => {
+    const { body } = exported({
+      'a.crv': '[1](b.crv#Sec) [2](b.crv#Sec-2) [3](b.crv#Sec-1) [4](b.crv#Sec-3)\n',
+      'b.crv': '= Sec\n\n= Sec\n\n= Sec-1\n\n= Sec\n',
+    });
+    expect(body('a.md')).toBe('[1](/b.md#sec) [2](/b.md#sec-1) [3](/b.md#sec-1-1) [4](/b.md#sec-2)\n');
   });
 
   it('compares ids in NFC', () => {

@@ -3,6 +3,7 @@ import type { DocumentNode } from '@markup-carve/carve';
 import type { HeadingIndex } from './headings.js';
 import {
   DEST,
+  decode,
   destinationPath,
   encodePath,
   isExternal,
@@ -128,9 +129,9 @@ export function rewriteLinks(markdown: string, ctx: LinkContext): LinkRewriteRes
 // `#fragment` and `"title"`.
 const MD_LINK_RE = /(!?)\]\((\/?)([^)\s"#]+?\.md)(#[^)\s"]*)?(\s+"[^"]*")?\)/g;
 
-/** The bundle file a `.md` link names, as written or percent-encoded. */
+/** The bundle file a `.md` link names, percent-encoded or as written. */
 export function bundleFile(dir: string, file: string, mdPaths: Set<string>): string | undefined {
-  return [file, destinationPath(file)].map((path) => resolveTarget(dir, path)).find((path) => mdPaths.has(path));
+  return [decode(file), file].map((path) => resolveTarget(dir, path)).find((path) => mdPaths.has(path));
 }
 
 /**

@@ -52,9 +52,8 @@ export function treeHeadingIds(tree: DocumentNode): string[] {
   return headings(tree as unknown as Tree).flatMap((heading) => headingId(heading) ?? []);
 }
 
-/** The Markdown anchor of each heading by its Carve id in NFC, read from the links the writer makes to them. */
-export function markdownAnchors(tree: DocumentNode): Map<string, string> {
-  const nodes = headings(tree as unknown as Tree);
+/** The anchors the writer links to, by heading id, when a document holds only these headings. */
+function writtenAnchors(tree: DocumentNode, nodes: Tree[]): Map<string, string> {
   const ids = [...new Set(nodes.flatMap((heading) => headingId(heading) ?? []))];
   const links = ids.map((id) => ({
     type: 'paragraph',
@@ -62,14 +61,32 @@ export function markdownAnchors(tree: DocumentNode): Map<string, string> {
   }));
   const written = toMarkdown({ type: 'document', astVersion: tree.astVersion, children: [...links, ...nodes] } as unknown as DocumentNode);
   const lines = written.output.split('\n').filter(Boolean);
-  const taken = new Set<string>();
-  return new Map(
-    ids.map((id, i) => {
-      let anchor = lines[i].slice('[x](#'.length, -1);
-      // The writer counts equal headings only; GFM also skips a numbered anchor that another heading has.
-      while (taken.has(anchor)) anchor = anchor.replace(/(?:-(\d+))?$/, (_, n = 0) => `-${Number(n) + 1}`);
-      taken.add(anchor);
-      return [id.normalize('NFC'), anchor];
-    }),
-  );
+  return new Map(ids.map((id, i) => [id, lines[i].slice('[x](#'.length, -1)]));
+}
+
+// The writer numbers equal headings only; GFM also skips a number that the text of another heading gives.
+function numberedAnchors(tree: DocumentNode, nodes: Tree[]): Map<string, string> {
+  const anchors = new Map<string, string>();
+  const used = new Map<string, number>();
+  for (const heading of nodes) {
+    // On its own the heading would get another generated id, so it is pinned.
+    const pinned = { ...heading, attrs: { ...(heading.attrs as object | undefined), id: headingId(heading) } };
+    for (const [id, slug] of writtenAnchors(tree, [pinned])) {
+      let anchor = slug;
+      let count = used.get(slug) ?? 0;
+      while (used.has(anchor)) anchor = `${slug}-${(count += 1)}`;
+      used.set(anchor, 0);
+      used.set(slug, count);
+      if (!anchors.has(id)) anchors.set(id, anchor);
+    }
+  }
+  return anchors;
+}
+
+/** The Markdown anchor of each heading by its Carve id in NFC, read from the links the writer makes to them. */
+export function markdownAnchors(tree: DocumentNode): Map<string, string> {
+  const nodes = headings(tree as unknown as Tree);
+  let anchors = writtenAnchors(tree, nodes);
+  if (new Set(anchors.values()).size < anchors.size) anchors = numberedAnchors(tree, nodes);
+  return new Map([...anchors].map(([id, anchor]) => [id.normalize('NFC'), anchor]));
 }
