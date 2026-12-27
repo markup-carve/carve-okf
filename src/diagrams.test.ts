@@ -65,6 +65,8 @@ describe('findDiagramFences', () => {
   it.each([
     ['\uFEFF# T\n\n> ~~~mermaid\n> x\n> ~~~\n', [3]],
     [`> ${'~'.repeat(300)}mermaid\n`, [1]],
+    ['> ~~~mermaid\r> ~~~\r> ~~~d2\r> ~~~\r', [1, 3]],
+    ['~~~js\nx\n~~~\n<!--\n~~~mermaid\n~~~\n-->\n', []],
     ['~~~md\n~~~\u00a0\n~~~mermaid\n~~~\n', []],
   ])('agrees with the parser on %j', (md, lines) => {
     expect(findDiagramFences(md).map((fence) => fence.line)).toEqual(lines);

@@ -18,6 +18,7 @@ export interface DiagramFence {
 }
 
 const FENCE_RE = /^(`{3,}|~{3,})[ \t]*([^\s`]*)/;
+const HTML_LINE_RE = /^ {0,3}<[a-z!?/]/im;
 const FENCE_ANYWHERE_RE = /(?:`{3,}|~{3,})[ \t]*([^\s`]*)/;
 
 /**
@@ -25,16 +26,18 @@ const FENCE_ANYWHERE_RE = /(?:`{3,}|~{3,})[ \t]*([^\s`]*)/;
  * quotes and list items. A language token inside a block body is not counted.
  */
 export function findDiagramFences(source: string): DiagramFence[] {
-  const markdown = source.replace(/^\uFEFF/, '');
-  const lines = markdown.split(/\r?\n/);
+  const markdown = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const lines = markdown.split('\n');
   const fences = lines.flatMap((text, i) => {
     const match = FENCE_ANYWHERE_RE.exec(text);
     return match ? [{ text, line: i + 1, lang: match[1].toLowerCase() }] : [];
   });
   if (!fences.some((fence) => DIAGRAM_LANGS.has(fence.lang))) return [];
+  // Without a container or an HTML block around a fence, its line alone tells what it is.
+  const isFlat = fences.every((fence) => FENCE_RE.test(fence.text)) && !HTML_LINE_RE.test(markdown);
   let openers: DiagramFence[] = fences;
   try {
-    openers = fences.every((fence) => FENCE_RE.test(fence.text)) ? unnestedOpeners(fences) : parsedOpeners(markdown, fences);
+    openers = isFlat ? unnestedOpeners(fences) : parsedOpeners(markdown, fences);
   } catch (error) {
     // Over a limit of the importer, such as its nesting depth: every fence counts.
     if (!(error instanceof ImportInputError)) throw error;
@@ -42,7 +45,7 @@ export function findDiagramFences(source: string): DiagramFence[] {
   return openers.filter((fence) => DIAGRAM_LANGS.has(fence.lang)).map(({ lang, line }) => ({ lang, line }));
 }
 
-/** The openers when every fence starts its line, so that none can stand in a list or a quote. */
+/** The openers when every fence starts its line, so that none can stand in a list or a quote, and there is no HTML block. */
 function unnestedOpeners(fences: { text: string; line: number }[]): DiagramFence[] {
   const found: DiagramFence[] = [];
   let open = '';
