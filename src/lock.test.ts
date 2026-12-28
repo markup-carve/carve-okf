@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { withLock } from './lock.js';
 
@@ -53,8 +53,8 @@ describe('withLock', () => {
     expect(fs.readdirSync(dir)).toEqual([]);
   });
 
-  it.runIf(process.platform === 'linux')('does not judge the process id of another container with the same host name', () => {
-    fs.writeFileSync(lock, `${ownSpace().replace(/pid:.*/, 'pid:[1]')}\n${gone}\nother`);
+  it('does not judge the process id of another container with the same host name', () => {
+    fs.writeFileSync(lock, `${hostname()} pid:[1]\n${gone}\nother`);
     const wait = onWait(() => fs.rmSync(lock));
     expect(withLock(lock, () => 'done')).toBe('done');
     expect(wait).toHaveBeenCalledTimes(1);

@@ -77,8 +77,9 @@ list is not updated. What to do with the lock:
 
 - If an export into this directory is still running, also on another machine or in another
   container, leave the file alone and run your export again later.
-- If none is running, an export that was killed left the file. Delete it, and any file whose
-  name starts with `.carve-okf.json.lock.`, then run your export again.
+- If none is running, an export that was killed left the file. Delete it, then run your
+  export again. An empty file whose name goes on with a dot and 16 hexadecimal digits is a
+  leftover of the same kind.
 
 The next export removes the lock of a killed one itself when both ran on the same machine
 and in the same container, and otherwise once the lock is an hour old.
