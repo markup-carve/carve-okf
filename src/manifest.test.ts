@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { hostname, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { exportBundle } from './bundle.js';
 import { importBundle } from './import.js';
+import { PROCESS_SPACE } from './lock.js';
 import { BundleFiles, MANIFEST_FILE } from './manifest.js';
 
 const bases: string[] = [];
@@ -320,9 +321,9 @@ describe('an export whose input or bundle is not as expected', () => {
     run();
     remove('in/sub/b.crv');
     const gone = spawnSync(process.execPath, ['-e', '']).pid;
-    writeFileSync(`${manifest}.lock`, `${hostname()}\n${gone}\nx`);
+    writeFileSync(`${manifest}.lock`, `${PROCESS_SPACE}\n${gone}\nx`);
     expect(run()).toEqual(['assets/p.png', 'sub/b.md']);
-    writeFileSync(`${manifest}.lock`, `${hostname()}\n${process.pid}\nx`);
+    writeFileSync(`${manifest}.lock`, `${PROCESS_SPACE}\n${process.pid}\nx`);
     expect(() => run()).toThrow('another run holds this lock');
     writeFileSync(`${manifest}.lock`, `elsewhere\n${gone}\nx`);
     expect(() => run()).toThrow('another run holds this lock');

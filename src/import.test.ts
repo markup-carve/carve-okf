@@ -1,8 +1,14 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import * as carve from '@markup-carve/carve';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { importBundle } from './import.js';
+
+vi.mock('@markup-carve/carve', async (original) => {
+  const engine = await original<typeof carve>();
+  return { ...engine, writeWithDiagnostics: vi.fn(engine.writeWithDiagnostics) };
+});
 
 let base: string;
 let okfDir: string;
@@ -59,6 +65,18 @@ describe('importBundle', () => {
     importBundle(okfDir, outDir);
     const out = readFileSync(join(outDir, 'guide.crv'), 'utf8');
     expect(out).toContain('[terms](glossary.crv)');
+  });
+
+  it('writes a document a second time only when a destination changed', () => {
+    const body = '# Guide\n\n[web](https://example.org/) ![gone](gone.png) `code`\n\n[r]: https://example.org/\n';
+    writeFileSync(join(okfDir, 'guide.md'), body, 'utf8');
+    const write = vi.mocked(carve.writeWithDiagnostics).mockClear();
+    importBundle(okfDir, outDir);
+    expect(write).not.toHaveBeenCalled();
+    expect(readFileSync(join(outDir, 'guide.crv'), 'utf8')).toBe(body.replace('#', '='));
+    writeFileSync(join(okfDir, 'guide.md'), '[terms][r]\n\n[r]: glossary.md\n', 'utf8');
+    importBundle(okfDir, outDir);
+    expect(write).toHaveBeenCalledTimes(1);
   });
 });
 

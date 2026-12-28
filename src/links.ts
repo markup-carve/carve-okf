@@ -163,6 +163,13 @@ function eachDestination(node: Tree, visit: (node: Tree, field: 'href' | 'src', 
   for (const [, list] of childLists(node)) for (const child of list) eachDestination(child, visit);
 }
 
+/** Every destination of the tree, to tell whether a rewrite changed one. */
+export function treeDestinations(tree: DocumentNode): unknown[] {
+  const found: unknown[] = [];
+  eachDestination(tree as unknown as Tree, (node, field) => found.push(node[field]));
+  return found;
+}
+
 /** {@link rewriteLinksToCarve} on an imported tree, in place; returns the unresolved targets. */
 export function rewriteTreeLinksToCarve(
   tree: DocumentNode,

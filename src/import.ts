@@ -4,7 +4,7 @@ import yaml from 'js-yaml';
 import { parse, writeWithDiagnostics } from '@markup-carve/carve';
 import { importDocument, type ImportDiagnostic } from '@markup-carve/carve/import';
 import { inFile, splitFrontMatter } from './frontmatter.js';
-import { rewriteTreeLinksToCarve } from './links.js';
+import { rewriteTreeLinksToCarve, treeDestinations } from './links.js';
 import { copyBundleAssets } from './assets.js';
 import { asBody } from './destinations.js';
 import { markdownAnchors } from './headings.js';
@@ -83,9 +83,12 @@ export function importBundle(okfDir: string, outDir: string, opts: ImportOptions
   mkdirSync(outDir, { recursive: true });
   for (const { file, dir, meta, imported } of parsed) {
     const slug = file.slice(0, -'.md'.length);
+    const before = treeDestinations(imported.tree);
     const unresolvedLinks = rewriteTreeLinksToCarve(imported.tree, mdPaths, dir, headingId);
     const assets = copyBundleAssets(imported.tree, okfDir, outDir, dir, placedAssets);
-    const source = writeWithDiagnostics(imported.tree).source;
+    // The importer already wrote the tree once, which takes long for a large document.
+    const isChanged = treeDestinations(imported.tree).some((destination, i) => destination !== before[i]);
+    const source = isChanged ? writeWithDiagnostics(imported.tree).source : imported.source;
     const out = `${carveFrontMatter(meta)}${source.trim()}\n`;
     const outPath = join(outDir, `${slug}.crv`);
     mkdirSync(dirname(outPath), { recursive: true });
