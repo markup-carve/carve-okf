@@ -43,6 +43,10 @@ function positionalArgument(arg: string): string {
   return arg;
 }
 
+function refuseExtraArguments(positional: string[], expected: number): void {
+  if (positional.length > expected) throw new UsageError(`unexpected argument '${positional[expected]}'`);
+}
+
 function runExport(argv: string[]): void {
   const positional: string[] = [];
   const opts: ExportOptions = {};
@@ -61,6 +65,7 @@ function runExport(argv: string[]): void {
       json = true;
     } else positional.push(positionalArgument(a));
   }
+  refuseExtraArguments(positional, 2);
   if (!positional[0] || !positional[1]) {
     process.stderr.write(USAGE);
     process.exitCode = 1;
@@ -104,6 +109,7 @@ function runImport(argv: string[]): void {
     else if (a === '--quiet') quiet = true;
     else positional.push(positionalArgument(a));
   }
+  refuseExtraArguments(positional, 2);
   if (!positional[0] || !positional[1]) {
     process.stderr.write(USAGE);
     process.exitCode = 1;
@@ -124,7 +130,9 @@ function runImport(argv: string[]): void {
 }
 
 function runValidate(argv: string[]): void {
-  const [dir] = argv.filter((a) => a !== '--quiet').map(positionalArgument);
+  const positional = argv.filter((a) => a !== '--quiet').map(positionalArgument);
+  refuseExtraArguments(positional, 1);
+  const [dir] = positional;
   if (!dir) {
     process.stderr.write(USAGE);
     process.exitCode = 1;

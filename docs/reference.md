@@ -35,8 +35,8 @@ Export options:
 | `--report json` | Emit the full export report as JSON on stdout. |
 | `--quiet` | Suppress the per-file portability report. |
 
-An unknown option or an option without its value ends the command with status 1
-before anything is written.
+An unknown option, an option without its value or an extra argument ends the command
+with status 1 before anything is written.
 
 `import` takes `--include-reserved` to also import the generated `index.md` and
 `log.md`. Every `.crv` under the input directory becomes `<slug>.md` in the

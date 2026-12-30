@@ -54,6 +54,12 @@ describe('command-line options', () => {
     expect(result).toEqual({ status: 1, stderr: "carve-okf: unknown option '--nope'\n" });
   });
 
+  it.each(['export', 'import', 'validate'])('refuses an extra argument of %s', async (command) => {
+    const dirs = command === 'validate' ? [src] : [src, out];
+    expect(await run(command, ...dirs, 'extra')).toEqual({ status: 1, stderr: "carve-okf: unexpected argument 'extra'\n" });
+    expect(existsSync(out)).toBe(false);
+  });
+
   it('takes the documented options', async () => {
     expect((await run('export', src, out, '--quiet', '--default-type', 'note', '--strict')).status).toBe(0);
     expect(readFileSync(join(out, 'a.md'), 'utf8')).toBe('---\ntype: note\n---\n\nHi\n');

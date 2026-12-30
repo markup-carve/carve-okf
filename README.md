@@ -8,7 +8,7 @@
 
 ## Install
 
-Requires Node.js 20 or newer and `@markup-carve/carve` 0.2.
+Requires Node.js 20.19 or newer and `@markup-carve/carve` 0.2.
 
 ```bash
 npm install -g @markup-carve/carve-okf
