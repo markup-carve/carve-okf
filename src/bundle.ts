@@ -4,7 +4,7 @@ import yaml from 'js-yaml';
 import type { Diagnostic, DocumentNode } from '@markup-carve/carve';
 import { toMarkdown } from '@markup-carve/carve/export';
 import { inFile, parseCarve, type FrontMatterFormat } from './frontmatter.js';
-import { includeResolver, mergeIncludes, resolveUnread } from './includes.js';
+import { includeResolver, mergeIncludes, UnexpandedIncludes } from './includes.js';
 import { ALL_LOSSES, prepareTree } from './render.js';
 import { rewriteTreeLinks } from './links.js';
 import { encodePath } from './destinations.js';
@@ -101,12 +101,13 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
   }
   const included = new Set<string>();
   const resolver = includeResolver(inDir, included);
+  const unexpanded = new UnexpandedIncludes(resolver);
   const parsed: Parsed[] = files.map((file) => {
     const slug = file.slice(0, -'.crv'.length);
     const src = readFileSync(join(inDir, file), 'utf8');
     const dir = posix.dirname(file) === '.' ? '' : posix.dirname(file);
     const { meta, format, tree } = inFile(file, () => parseCarve(src, { includes: { resolver, file } }));
-    resolveUnread(tree, file, resolver);
+    unexpanded.resolve(tree, file);
     // Read before the merge, which moves footnotes out of the included files.
     const ownHeadings = new Set(treeHeadingIds(tree, false));
     mergeIncludes(tree, dir);

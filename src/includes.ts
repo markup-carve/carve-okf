@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { includeDependencies, parse, type DocumentNode, type IncludeResolver } from '@markup-carve/carve';
+import { parse, type DocumentNode, type IncludeOptions, type IncludeResolver } from '@markup-carve/carve';
 import { fileSystemResolver } from '@markup-carve/carve/node';
 import { encodePath, isExternal, splitDestination } from './destinations.js';
 import { withDashedToml } from './frontmatter.js';
@@ -24,27 +24,6 @@ export function includeResolver(root: string, sources: Set<string>): IncludeReso
   };
 }
 
-/**
- * Asks `resolver` for every file that `tree` includes but Carve did not read, and for the files those
- * include, since Carve stops after 1,000 includes and an export must not remove an included file.
- */
-export function resolveUnread(tree: DocumentNode, file: string, resolver: IncludeResolver): void {
-  const asked = new Set<string>();
-  const parsed = new Set<string>();
-  const pending = [{ tree, file }];
-  for (let next = pending.pop(); next; next = pending.pop()) {
-    for (const { path, from = next.file, read } of includeDependencies(next.tree)) {
-      const request = JSON.stringify([from, path]);
-      if (read || asked.has(request)) continue;
-      asked.add(request);
-      const answer = resolver({ path, from, options: {} });
-      if (!('text' in answer) || typeof answer.text !== 'string' || parsed.has(answer.id)) continue;
-      parsed.add(answer.id);
-      pending.push({ tree: parse(answer.text), file: answer.id });
-    }
-  }
-}
-
 /** `href` as the including file has to write it to name the same file; `prefix` leads from there to the included file. */
 function rebase(href: string, prefix: string): string {
   if (!prefix || !href || isExternal(href) || /^[#?/]/.test(href)) return href;
@@ -64,9 +43,46 @@ const isExpanded = (node: Tree): boolean => node.type === 'include' && typeof no
 
 const optionOf = (node: Tree, name: string): unknown => (node.options as Record<string, unknown> | undefined)?.[name];
 
+const isCode = (node: Tree): boolean => optionOf(node, 'code') !== undefined;
+
 /** Whether an include selects a part of a file; Carve then still adds all definitions of that file. */
 const isPartial = (node: Tree): boolean =>
   node.section !== undefined || optionOf(node, 'lines') !== undefined || optionOf(node, 'region') !== undefined;
+
+/**
+ * Asks a resolver for the files that a tree includes but Carve did not expand, and for the files those
+ * include, since Carve stops at its limits and an export must not remove an included file. Use one
+ * for all documents of an export: it reads each file once.
+ */
+export class UnexpandedIncludes {
+  private readonly asked = new Set<string>();
+  private readonly parsed = new Set<string>();
+
+  constructor(private readonly resolver: IncludeResolver) {}
+
+  resolve(tree: DocumentNode, file: string): void {
+    const pending: { node: Tree; from: string }[] = [{ node: tree as unknown as Tree, from: file }];
+    for (let next = pending.pop(); next; next = pending.pop()) {
+      const { node, from } = next;
+      const target = node.type === 'include' && !isExpanded(node) ? this.read(node, from) : undefined;
+      if (target) pending.push(target);
+      const inner = isExpanded(node) ? (node.file as string) : from;
+      for (const [, list] of childLists(node)) for (const child of list) pending.push({ node: child, from: inner });
+    }
+  }
+
+  /** The tree of the file that `node` names, unless it was read before or holds no Carve. */
+  private read(node: Tree, from: string): { node: Tree; from: string } | undefined {
+    const path = node.path as string;
+    const request = JSON.stringify([from, path, isCode(node)]);
+    if (this.asked.has(request)) return undefined;
+    this.asked.add(request);
+    const answer = this.resolver({ path, from, options: (node.options ?? {}) as IncludeOptions });
+    if (isCode(node) || !('text' in answer) || typeof answer.text !== 'string' || this.parsed.has(answer.id)) return undefined;
+    this.parsed.add(answer.id);
+    return { node: parse(answer.text) as unknown as Tree, from: answer.id };
+  }
+}
 
 const scopedKey = (node: Tree): string => `${node.namespace} ${node.key}`;
 
