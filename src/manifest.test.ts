@@ -216,6 +216,26 @@ describe('a second export into the same directory', () => {
     expect(exists('in/out/b.md')).toBe(true);
   });
 
+  it('keeps the files of the bundle that a document names after its 1,000th include', () => {
+    const { run, write, remove, exists } = bundle({ 'in/a.crv': 'x\n', 'in/part.crv': 'P\n', 'in/b.crv': 'B\n', 'in/sub/c.crv': 'C\n' });
+    run('in', 'in/out');
+    remove('in/b.crv', 'in/sub/c.crv');
+    write('in/a.crv', `${'{{ part.crv }}\n\n'.repeat(1000)}{{ out/b.md }}\n\n{{ sub/more.txt }}\n`);
+    // No .crv file, which the export would read on its own.
+    write('in/sub/more.txt', '{{ ../out/sub/c.md }}\n\n{{ more.txt }}\n');
+    expect(run('in', 'in/out')).toEqual([]);
+    expect(exists('in/out/b.md') && exists('in/out/sub/c.md')).toBe(true);
+  });
+
+  it('keeps a file of the bundle that an included file without the wanted section includes', () => {
+    const { run, write, remove } = bundle({ 'in/a.crv': 'x\n', 'in/b.crv': 'B\n' });
+    run('in', 'in/out');
+    remove('in/b.crv');
+    write('in/part.txt', '{{ out/b.md }}\n');
+    write('in/a.crv', '{{ part.txt#none }}\n');
+    expect(run('in', 'in/out')).toEqual([]);
+  });
+
   it('keeps an image in the bundle that a document shows', () => {
     const { run, write, exists } = bundle({ 'in/a.crv': '![p](p.png)\n', 'in/p.png': 'pic' });
     run();
