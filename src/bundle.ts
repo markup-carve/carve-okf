@@ -4,8 +4,8 @@ import yaml from 'js-yaml';
 import type { Diagnostic, DocumentNode } from '@markup-carve/carve';
 import { toMarkdown } from '@markup-carve/carve/export';
 import { inFile, parseCarve, type FrontMatterFormat } from './frontmatter.js';
-import { includeResolver, mergeIncludes } from './includes.js';
-import { prepareTree } from './render.js';
+import { includeResolver, mergeIncludes, resolveUnread } from './includes.js';
+import { ALL_LOSSES, prepareTree } from './render.js';
 import { rewriteTreeLinks } from './links.js';
 import { encodePath } from './destinations.js';
 import { copyTreeAssets, createAssetRegistry } from './assets.js';
@@ -106,6 +106,7 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
     const src = readFileSync(join(inDir, file), 'utf8');
     const dir = posix.dirname(file) === '.' ? '' : posix.dirname(file);
     const { meta, format, tree } = inFile(file, () => parseCarve(src, { includes: { resolver, file } }));
+    resolveUnread(tree, file, resolver);
     // Read before the merge, which moves footnotes out of the included files.
     const ownHeadings = new Set(treeHeadingIds(tree, false));
     mergeIncludes(tree, dir);
@@ -133,7 +134,7 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
   for (const p of parsed) {
     const unresolvedLinks = rewriteTreeLinks(p.tree, { dir: p.dir, crvToSlug, headingIndex, slug: p.slug, anchor });
     const asset = withAssets ? copyTreeAssets(p.tree, join(inDir, p.dir), outDir, assetRegistry) : { copied: [], missing: [] };
-    const { output: markdown, diagnostics: losses } = toMarkdown(p.tree);
+    const { output: markdown, diagnostics: losses } = toMarkdown(p.tree, ALL_LOSSES);
 
     const { fm, injected } = conceptFrontMatter(p.meta, defaultType);
     const out = `${renderFrontMatter(fm)}\n${markdown.trimEnd()}\n`;

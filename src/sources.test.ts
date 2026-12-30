@@ -194,6 +194,13 @@ describe('includes', () => {
     expect(exportBundle(src, out).concepts[0].losses.map((l) => l.code)).toEqual(['include-unresolved']);
   });
 
+  it('expands 1,000 includes of a document and reports each further one', () => {
+    const { report, read } = exported({ 'a.crv': '{{ part.crv }}\n\n'.repeat(1101), 'part.crv': 'Part\n' });
+    expect(read('a.md').match(/^Part$/gm)).toHaveLength(1000);
+    expect(read('a.md').match(/^\{\{ part\.crv \}\}$/gm)).toHaveLength(101);
+    expect(report.concepts[0].losses.map((l) => l.code)).toEqual(Array(101).fill('include-unresolved'));
+  });
+
   it('drops TOML front matter of an included file but not of a code sample', () => {
     const part = '+++\ntype = "part"\n+++\n= Title\n';
     const { read } = exported({ 'a.crv': '{{ part.crv }}\n\n{{ part.crv @code }}\n', 'part.crv': part });

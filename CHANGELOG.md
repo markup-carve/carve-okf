@@ -21,6 +21,7 @@ All notable changes to this project are documented here.
 - The diagram report finds diagrams after a code fence that opens a list item (#48).
 - A second export removes the documents and images that an earlier export of the same input wrote and that the input no longer gives. It lists its files in `.carve-okf.json` in the output directory; keep that file with the bundle (#51, #52, #54).
 - `js-yaml` 4.3.3 or later is required, because crafted front matter can make older versions use quadratic CPU time or run out of memory (GHSA-52cp-r559-cp3m, GHSA-5p4m-2wfm-xmqj, GHSA-2883-xcg3-v3hh, GHSA-2xrw-5p2q-h55j) (#55, #56).
+- The export report lists every loss of a document instead of only the first 100 (#56).
 - OKF import and export are built on Carve 0.2.4, which updates `parse5` to 8.1.1 (GHSA-wp8c-jm64-5g84) (#56).
 
 ### Improvements

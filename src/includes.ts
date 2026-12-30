@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import type { DocumentNode, IncludeResolver } from '@markup-carve/carve';
+import { includeDependencies, parse, type DocumentNode, type IncludeResolver } from '@markup-carve/carve';
 import { fileSystemResolver } from '@markup-carve/carve/node';
 import { encodePath, isExternal, splitDestination } from './destinations.js';
 import { withDashedToml } from './frontmatter.js';
@@ -22,6 +22,27 @@ export function includeResolver(root: string, sources: Set<string>): IncludeReso
       return { error: 'non-text' };
     }
   };
+}
+
+/**
+ * Asks `resolver` for every file that `tree` includes but Carve did not read, and for the files those
+ * include, since Carve stops after 1,000 includes and an export must not remove an included file.
+ */
+export function resolveUnread(tree: DocumentNode, file: string, resolver: IncludeResolver): void {
+  const asked = new Set<string>();
+  const parsed = new Set<string>();
+  const pending = [{ tree, file }];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    for (const { path, from = next.file, read } of includeDependencies(next.tree)) {
+      const request = JSON.stringify([from, path]);
+      if (read || asked.has(request)) continue;
+      asked.add(request);
+      const answer = resolver({ path, from, options: {} });
+      if (!('text' in answer) || typeof answer.text !== 'string' || parsed.has(answer.id)) continue;
+      parsed.add(answer.id);
+      pending.push({ tree: parse(answer.text), file: answer.id });
+    }
+  }
 }
 
 /** `href` as the including file has to write it to name the same file; `prefix` leads from there to the included file. */

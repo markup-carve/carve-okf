@@ -32,6 +32,9 @@ export interface RenderedBody {
   losses: Diagnostic[];
 }
 
+/** Carve keeps the first 100 losses by default, and refuses `Infinity`. */
+export const ALL_LOSSES = { maxLosses: Number.MAX_SAFE_INTEGER };
+
 type Tree = { type: string; [key: string]: unknown };
 
 // A task-list item is state on `list_item` (`task`), not a distinct node type,
@@ -64,7 +67,7 @@ function stripTasks(node: Tree, found: { count: number }, strip: boolean): Tree 
  */
 export function renderBody(body: string, opts: RenderOptions = {}): RenderedBody {
   const { tree, violations } = prepareTree(parse(body), opts);
-  const result = toMarkdown(tree);
+  const result = toMarkdown(tree, ALL_LOSSES);
   return { markdown: result.output, violations, losses: result.diagnostics };
 }
 
