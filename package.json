@@ -28,7 +28,7 @@
     "test:watch": "vitest"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20.19"
   },
   "repository": {
     "type": "git",
@@ -45,7 +45,7 @@
   },
   "dependencies": {
     "@markup-carve/carve": "0.2.2",
-    "js-yaml": "^4.1.0",
+    "js-yaml": "^4.3.2",
     "smol-toml": "^1.9.1"
   },
   "devDependencies": {
