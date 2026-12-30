@@ -156,7 +156,8 @@ Portability is reported from two complementary, engine-backed sources:
   written path is encoded where Markdown or a URL needs it. Code is never changed.
 - Includes (`{{ part.crv }}`) expanded from files below the input directory. Links,
   images and footnotes of an included file keep their meaning in the including one.
-  An include that cannot be read stays as its source line and is reported.
+  An include that cannot be read stays as its source line and is reported. One
+  document expands at most 1,000 includes; further ones also stay and are reported.
 - Local images copied into `assets/` and their paths rewritten. A fragment such as
   `diagram.svg#part` is kept.
 - A git-derived `log.md` (a generated stub when the input is not under version

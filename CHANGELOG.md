@@ -4,7 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
-## [0.2.3] - 2026-12-30
+## [0.2.3] - 2026-12-31
 
 ### Breaking
 
@@ -20,11 +20,12 @@ All notable changes to this project are documented here.
 - Front matter below an attribute line is read, and a Markdown body that starts with a thematic break stays text. Front matter that cannot be parsed is reported with its file name, and `validate` goes on with the other files (#49).
 - The diagram report finds diagrams after a code fence that opens a list item (#48).
 - A second export removes the documents and images that an earlier export of the same input wrote and that the input no longer gives. It lists its files in `.carve-okf.json` in the output directory; keep that file with the bundle (#51, #52, #54).
-- `js-yaml` 4.3.2 or later is required, because crafted front matter can make older versions use quadratic CPU time (GHSA-52cp-r559-cp3m, GHSA-5p4m-2wfm-xmqj, GHSA-2883-xcg3-v3hh) (#55).
+- `js-yaml` 4.3.3 or later is required, because crafted front matter can make older versions use quadratic CPU time or run out of memory (GHSA-52cp-r559-cp3m, GHSA-5p4m-2wfm-xmqj, GHSA-2883-xcg3-v3hh, GHSA-2xrw-5p2q-h55j) (#55, #56).
+- OKF import and export are built on Carve 0.2.4, which updates `parse5` to 8.1.1 (GHSA-wp8c-jm64-5g84) (#56).
 
 ### Improvements
 
-- Export expands includes such as `{{ part.crv }}` from files below the input directory. An include that cannot be read stays as its source line and is reported (#50).
+- Export expands includes such as `{{ part.crv }}` from files below the input directory. An include that cannot be read stays as its source line and is reported, and so does every include after the first 1,000 in a document (#50, #56).
 - The library reports have new fields: `removed` for an export, and `assetsCopied` and `assetsMissing` for each imported document (#47, #51).
 
 ## [0.2.2] - 2026-12-15
