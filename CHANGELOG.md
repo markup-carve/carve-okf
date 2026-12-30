@@ -4,6 +4,29 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-30
+
+### Breaking
+
+- carve-okf needs Node.js 20.19 or later. Update Node.js first if you run 20.0 to 20.18 (#55).
+- The commands refuse unknown options, options without a value and extra arguments, and exit with status 1 before they write anything. Correct scripts that pass one; until now it was ignored or misread (#43, #55).
+- Export refuses an `index.crv` or `log.crv` in the root of the input directory, because the generated `index.md` and `log.md` overwrote it. Rename the source file (#46).
+
+### Fixes
+
+- Export no longer changes links, images and heading references inside code. File names with spaces, parentheses, `#` or `%` resolve, and a link to a heading in another file uses the anchor that heading has in the Markdown (#45).
+- Import copies the images a document shows, and gives a link to a heading its Carve id back. Import and `validate` read reference definitions, and leave code and external URLs alone (#47).
+- Strict mode keeps abbreviations, admonition titles, labels, captions and, with `--mode commonmark`, footnotes as text. It no longer stops on display math, line blocks and some snippets (#44).
+- Front matter below an attribute line is read, and a Markdown body that starts with a thematic break stays text. Front matter that cannot be parsed is reported with its file name, and `validate` goes on with the other files (#49).
+- The diagram report finds diagrams after a code fence that opens a list item (#48).
+- A second export removes the documents and images that an earlier export of the same input wrote and that the input no longer gives. It lists its files in `.carve-okf.json` in the output directory; keep that file with the bundle (#51, #52, #54).
+- `js-yaml` 4.3.2 or later is required, because crafted front matter can make older versions use quadratic CPU time (GHSA-52cp-r559-cp3m, GHSA-5p4m-2wfm-xmqj, GHSA-2883-xcg3-v3hh) (#55).
+
+### Improvements
+
+- Export expands includes such as `{{ part.crv }}` from files below the input directory. An include that cannot be read stays as its source line and is reported (#50).
+- The library reports have new fields: `removed` for an export, and `assetsCopied` and `assetsMissing` for each imported document (#47, #51).
+
 ## [0.2.2] - 2026-12-15
 
 ### Improvements
