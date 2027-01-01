@@ -56,7 +56,7 @@ output directory; keep it with the bundle. These files stay:
 - a file that a document includes, and an image whose name still stands in a Markdown
   file of the bundle
 - a document whose source still exists, as in a linked folder, which the export does
-  not read
+  not read, or in another input directory of the list
 - all files while it is not known what every document uses, see below
 - all files when the input directory holds no document, or when another export into the
   same output directory ended meanwhile; the next export then removes what is left over
@@ -81,7 +81,8 @@ then remove what is left over. If that input directory no longer exists, delete
 you delete them.
 
 Input directories are told apart by their path relative to the output directory. After you
-rename or move one of them alone, the files of its old path stay until you delete them.
+rename or move one of them alone, the files of its old path stay, and the report names those
+that did not change and were not written again. Delete them when you no longer need them.
 
 While an export updates its list, it holds the lock `.carve-okf.json.lock` in the output
 directory. Another export waits up to 10 seconds for it, then stops with status 1 and names

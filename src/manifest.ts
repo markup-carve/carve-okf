@@ -43,6 +43,16 @@ function stamp(path: string): string | undefined {
   return stats && `${stats.dev}:${stats.ino}:${stats.ctimeNs}`;
 }
 
+/** Whether nothing stands at `path`, as opposed to something that cannot be looked at. */
+function isGone(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (error) {
+    return ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
+  }
+}
+
 /** Whether `path` is a file, not a link to one. */
 const isPlainFile = (path: string): boolean => attempt(() => lstatSync(path).isFile()) ?? false;
 
@@ -177,7 +187,7 @@ export class BundleFiles {
    * Removes the files an earlier export of the same input wrote and this one did not, and lists the
    * ones of this export. A file that several inputs write belongs to the last one. A file stays when
    * it changed since, when it or a folder on its path is a symbolic link, when its source still
-   * exists, or when it is an image whose name still stands in a document of the
+   * exists in any listed input, or when it is an image whose name still stands in a document of the
    * bundle. An export without any document removes nothing, since its input is more likely wrong than
    * empty, and neither does one during which another export changed the list, or while the last export
    * of any input did not know all files that its documents use.
@@ -224,6 +234,8 @@ export class BundleFiles {
     if (note === undefined) notes.delete(key);
     else notes.set(key, note);
     const [unknown] = [...notes].map(([name, file]) => `${name}/${file} has an include that was not expanded, and it is not known what that one uses`);
+    // Two input directories may have swapped their names.
+    const folders = [input, ...[...inputs.keys()].map((name) => resolve(root, name))];
     // Documents first, since a removed one no longer shows its images.
     let readings: string[] | undefined;
     let isRead = false;
@@ -236,7 +248,7 @@ export class BundleFiles {
       // One that cannot be read now stays listed, so that a later export can tell.
       if (now === undefined && isPlainFile(path)) files.set(file, hash);
       if (now !== hash) continue;
-      if (isKept || linked.has(id) || !this.isUnchanged(root, file, hash) || (isDocument(file) && mayExist(input, file.replace(/\.md$/, '.crv')))) {
+      if (isKept || linked.has(id) || !this.isUnchanged(root, file, hash) || (isDocument(file) && folders.some((folder) => mayExist(folder, file.replace(/\.md$/, '.crv'))))) {
         files.set(file, hash);
         continue;
       }
@@ -263,6 +275,12 @@ export class BundleFiles {
         // Still listed, so the next export tries again.
         files.set(file, hash);
       }
+    }
+
+    for (const [other, listing] of inputs) {
+      if (!isGone(resolve(root, other))) continue;
+      const reason = `its input directory ${other} is gone`;
+      for (const [file, hash] of listing) if (isPlainFile(join(root, file)) && contentHash(join(root, file)) === hash) this.kept.push({ file, reason });
     }
 
     const path = join(root, MANIFEST_FILE);

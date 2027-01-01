@@ -520,13 +520,31 @@ describe('exports of two inputs into the same directory', () => {
     expect(exists('y/out/c.md')).toBe(true);
   });
 
-  it('takes a renamed input directory for another input', () => {
+  it('keeps and names the files of an input directory that is gone', () => {
     const { run, remove, path, exists } = bundle(FILES);
-    run('in');
+    run();
     renameSync(path('in'), path('new'));
     remove('new/sub/b.crv');
-    expect(run('new')).toEqual([]);
+    const reason = 'its input directory ../in is gone';
+    for (let i = 0; i < 2; i += 1) {
+      const { removed, kept } = exportBundle(path('new'), path('out'));
+      expect([removed, kept]).toEqual([[], [{ file: 'assets/p.png', reason }, { file: 'sub/b.md', reason }]]);
+    }
     expect(exists('out/sub/b.md')).toBe(true);
+    remove('out/sub/b.md', 'out/assets/p.png');
+    expect(exportBundle(path('new'), path('out')).kept).toEqual([]);
+  });
+
+  it('keeps the documents of both inputs after they swapped names', () => {
+    const { run, path, exists } = bundle(TWO);
+    run('in');
+    run('other');
+    renameSync(path('in'), path('swap'));
+    renameSync(path('other'), path('in'));
+    renameSync(path('swap'), path('other'));
+    expect(run('in')).toEqual([]);
+    expect(['a.md', 'sub/b.md', 'assets/p.png', 'c.md', 'sub/d.md', 'assets/q.png'].filter((file) => !exists(`out/${file}`))).toEqual([]);
+    expect([run('other'), run('in')]).toEqual([[], []]);
   });
 
   describe('when one of them has more includes than Carve expands', () => {
