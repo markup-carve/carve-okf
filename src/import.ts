@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import yaml from 'js-yaml';
-import { parse, writeWithDiagnostics, type DocumentNode } from '@markup-carve/carve';
+import { parse, writeWithDiagnostics } from '@markup-carve/carve';
 import { importDocument, type ImportDiagnostic } from '@markup-carve/carve/import';
 import { inFile, splitFrontMatter } from './frontmatter.js';
 import { replaceDestinations, rewriteTreeLinksToCarve, treeDestinations } from './links.js';
@@ -68,15 +68,9 @@ export function importBundle(okfDir: string, outDir: string, opts: ImportOptions
     return { file, dir, meta, imported };
   });
   const sources = new Map(parsed.map((p) => [p.file, p.imported.source]));
-  const trees = new Map<string, DocumentNode>();
-  const treeOf = (file: string): DocumentNode => {
-    const tree = trees.get(file) ?? parse(sources.get(file)!);
-    trees.set(file, tree);
-    return tree;
-  };
   const idsByAnchor = new Map<string, Map<string, string>>();
   const headingId = (file: string, anchor: string): string | undefined => {
-    const known = idsByAnchor.get(file) ?? new Map([...markdownAnchors(treeOf(file))].map(([id, a]) => [a, id]));
+    const known = idsByAnchor.get(file) ?? new Map([...markdownAnchors(parse(sources.get(file)!))].map(([id, a]) => [a, id]));
     if (!idsByAnchor.has(file)) {
       for (const [written, id] of [...known]) if (!known.has(written.normalize('NFC'))) known.set(written.normalize('NFC'), id);
       idsByAnchor.set(file, known);
@@ -96,7 +90,7 @@ export function importBundle(okfDir: string, outDir: string, opts: ImportOptions
     const after = treeDestinations(imported.tree);
     const isChanged = after.some((destination, i) => destination !== before[i]);
     const source = isChanged
-      ? (replaceDestinations(imported.source, treeOf(file), before, after) ?? writeWithDiagnostics(imported.tree).source)
+      ? (replaceDestinations(imported.source, parse(imported.source), before, after) ?? writeWithDiagnostics(imported.tree).source)
       : imported.source;
     const out = `${carveFrontMatter(meta)}${source.trim()}\n`;
     const outPath = join(outDir, `${slug}.crv`);

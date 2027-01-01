@@ -2,20 +2,29 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { writeWithDiagnostics } from '@markup-carve/carve';
 import { importDocument } from '@markup-carve/carve/import';
 import { importBundle } from './import.js';
 import { rewriteTreeLinksToCarve } from './links.js';
 
+const onParse = vi.hoisted(() => ({ call: (): void => {} }));
+
 vi.mock('@markup-carve/carve', async (original) => {
   const carve = await original<typeof import('@markup-carve/carve')>();
-  return { ...carve, writeWithDiagnostics: vi.fn(carve.writeWithDiagnostics) };
+  const parse: typeof carve.parse = (...args) => {
+    onParse.call();
+    return carve.parse(...args);
+  };
+  return { ...carve, parse, writeWithDiagnostics: vi.fn(carve.writeWithDiagnostics) };
 });
 
 const bases: string[] = [];
 
 afterEach(() => {
   vi.mocked(writeWithDiagnostics).mockClear();
+  onParse.call = () => {};
   for (const base of bases.splice(0)) rmSync(base, { recursive: true, force: true });
 });
 
@@ -56,4 +65,23 @@ describe('an imported document whose links change', () => {
     const { source, written } = imported(body);
     expect(source).toBe(written);
   });
+});
+
+it('keeps no tree of a document whose links it rewrote', () => {
+  const base = mkdtempSync(join(tmpdir(), 'carve-okf-write-'));
+  bases.push(base);
+  mkdirSync(join(base, 'in'));
+  const count = 10;
+  for (let i = 0; i < count; i += 1) writeFileSync(join(base, `in/${i}.md`), `# H\n\n${'[b](/0.md#h) *x* `y`\n\n'.repeat(200)}`);
+  setFlagsFromString('--expose_gc');
+  const collect = runInNewContext('gc') as () => void;
+  const heap: number[] = [];
+  onParse.call = () => {
+    collect();
+    heap.push(process.memoryUsage().heapUsed);
+  };
+  importBundle(join(base, 'in'), join(base, 'out'));
+  expect(heap.length).toBeGreaterThanOrEqual(count);
+  const growth = heap.at(-1)! - heap[2];
+  expect(growth).toBeLessThan(300_000);
 });
