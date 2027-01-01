@@ -49,6 +49,9 @@ const isCode = (node: Tree): boolean => optionOf(node, 'code') !== undefined;
 const isPartial = (node: Tree): boolean =>
   node.section !== undefined || optionOf(node, 'lines') !== undefined || optionOf(node, 'region') !== undefined;
 
+/** Holds why Carve did not expand an include; a symbol, so that it survives a copy of the node and no writer reads it. */
+const REFUSAL = Symbol('refusal');
+
 /** The codes of an include that Carve would expand if the document were smaller. */
 const LIMIT_CODES = new Set(['include-budget', 'include-depth']);
 
@@ -56,9 +59,38 @@ const LIMIT_CODES = new Set(['include-budget', 'include-depth']);
 const MAX_INCLUDES = 1000;
 const MAX_BYTES = 8_388_608;
 
-/** Whether Carve left an include out because of a limit; it lists 100 refusals at most, so more of them may hide one. */
-export function isLimited(diagnostics: Diagnostic[], suppressed: number): boolean {
-  return suppressed > 0 || diagnostics.some(({ code }) => LIMIT_CODES.has(code));
+function nodeAt(tree: DocumentNode, path: string): Tree | undefined {
+  let value: unknown = tree;
+  for (const key of path.split('/').slice(1)) value = (value as Record<string, unknown> | undefined)?.[key];
+  return value as Tree | undefined;
+}
+
+/** Notes the limit in each include that Carve did not expand because of one; returns whether there may be such an include. */
+export function markLimits(tree: DocumentNode, diagnostics: Diagnostic[], suppressed: number): boolean {
+  // Carve lists 100 refusals at most, so the includes past the cap are counted here, in its order.
+  let count = 0;
+  const walk = (node: Tree): void => {
+    if (node.type === 'include') {
+      count += 1;
+      if (count > MAX_INCLUDES && !isExpanded(node) && !node.invalid) {
+        Object.assign(node, { [REFUSAL]: `Include "${node.path}" was not expanded: the document reaches the cap of ${MAX_INCLUDES} includes.` });
+      }
+    }
+    for (const [, list] of childLists(node)) list.forEach(walk);
+  };
+  if (suppressed) walk(tree as unknown as Tree);
+  const refused = diagnostics.filter(({ code }) => LIMIT_CODES.has(code));
+  for (const { path, message } of refused) Object.assign(nodeAt(tree, path ?? '') ?? {}, { [REFUSAL]: message });
+  return suppressed > 0 || refused.length > 0;
+}
+
+/** The losses of a written tree, which name the limit where one kept Carve from expanding an include. */
+export function withLimits(losses: Diagnostic[], tree: DocumentNode): Diagnostic[] {
+  return losses.map((loss) => {
+    const node = loss.code === 'include-unresolved' ? nodeAt(tree, loss.path ?? '') : undefined;
+    const message = (node as { [REFUSAL]?: string } | undefined)?.[REFUSAL];
+    return message === undefined ? loss : { ...loss, message };
+  });
 }
 
 // A bare path, one in double quotes, or one in curly quotes; an unclosed curly quote takes its line, so that no later one reads it again.

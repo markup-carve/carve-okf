@@ -4,7 +4,7 @@ import yaml from 'js-yaml';
 import type { Diagnostic, DocumentNode } from '@markup-carve/carve';
 import { toMarkdown } from '@markup-carve/carve/export';
 import { inFile, parseCarve, type FrontMatterFormat } from './frontmatter.js';
-import { includeResolver, isLimited, mergeIncludes, UnexpandedIncludes } from './includes.js';
+import { includeResolver, markLimits, mergeIncludes, UnexpandedIncludes, withLimits } from './includes.js';
 import { ALL_LOSSES, prepareTree } from './render.js';
 import { rewriteTreeLinks } from './links.js';
 import { encodePath } from './destinations.js';
@@ -108,13 +108,13 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
     const slug = file.slice(0, -'.crv'.length);
     const src = readFileSync(join(inDir, file), 'utf8');
     const dir = posix.dirname(file) === '.' ? '' : posix.dirname(file);
-    let limited = false;
+    let isLimited = false;
     const { meta, format, tree } = inFile(file, () =>
-      parseCarve(src, { includes: { resolver, file } }, ({ diagnostics, suppressedDiagnostics }) => {
-        limited = isLimited(diagnostics, suppressedDiagnostics);
+      parseCarve(src, { includes: { resolver, file } }, ({ tree: whole, diagnostics, suppressedDiagnostics }) => {
+        isLimited = markLimits(whole, diagnostics, suppressedDiagnostics);
       }),
     );
-    unexpanded.resolve(tree, file, limited);
+    unexpanded.resolve(tree, file, isLimited);
     // Read before the merge, which moves footnotes out of the included files.
     const ownHeadings = new Set(treeHeadingIds(tree, false));
     mergeIncludes(tree, dir);
@@ -157,7 +157,7 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
       typeInjected: injected,
       frontMatterFormat: p.format,
       violations: p.violations,
-      losses,
+      losses: withLimits(losses, p.tree),
       unresolvedLinks,
       assetsCopied: asset.copied,
       assetsMissing: asset.missing,

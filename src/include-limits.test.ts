@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse, type IncludeResolver } from '@markup-carve/carve';
-import { exportBundle } from './bundle.js';
+import { exportBundle, type ExportOptions } from './bundle.js';
 import { UnexpandedIncludes } from './includes.js';
 
 const bases: string[] = [];
@@ -25,11 +25,13 @@ function project(files: Record<string, string>) {
     write,
     remove: (name: string) => rmSync(path(name)),
     exists: (name: string) => existsSync(path(name)),
-    run: (output = 'out') => exportBundle(path('in'), path(output)),
+    read: (name: string) => readFileSync(path(name), 'utf8'),
+    run: (output = 'out', opts: ExportOptions = {}) => exportBundle(path('in'), path(output), opts),
   };
 }
 
 const FULL = '{{ filler.inc }}\n\n'.repeat(1000);
+const LIMIT = (path: string): string => `Include "${path}" was not expanded: the document reaches the cap of 1000 includes.`;
 
 describe('a document with more than 1,000 includes', () => {
   const FILES = { 'in/filler.inc': 'F\n', 'in/part.inc': '![p](assets/p.png)\n', 'in/assets/p.png': 'pic', 'in/a.crv': '{{ part.inc }}\n' };
@@ -64,14 +66,29 @@ describe('a document with more than 1,000 includes', () => {
     write('in/a.crv', `${FULL}{{ part.inc }}\n`);
     expect(run().removed).toEqual(['b.md']);
   });
+
+  it.each([false, true])('names the limit in the report of each further include (strict: %s)', (strict) => {
+    const { run } = project({ 'in/filler.inc': 'F\n', 'in/a.crv': `---\ntype: x\n---\n{{ none.inc }}\n\n${FULL}${'> {{ part.inc }}\n\n'.repeat(120)}` });
+    const { losses } = run('out', { strict }).concepts[0];
+    expect(losses.map((l) => l.message)).toEqual(['Include "none.inc" could not be resolved.', LIMIT('filler.inc'), ...Array(120).fill(LIMIT('part.inc'))]);
+  });
+
+  it('names the limit after 100 includes that fail for another reason', () => {
+    const { run } = project({ 'in/filler.inc': 'F\n', 'in/two.inc': 'F\n\n{{ filler.inc }}\n', 'in/a.crv': `${'{{ none.inc }}\n\n'.repeat(150)}${'{{ two.inc }}\n\n'.repeat(425)}{{ part.inc }}\n` });
+    const messages = run().concepts[0].losses.map((l) => l.message);
+    expect(messages.slice(0, 150)).toEqual(Array(150).fill('Include "none.inc" could not be resolved.'));
+    expect(messages.slice(150)).toEqual([LIMIT('part.inc')]);
+  });
 });
 
-it('keeps the image of a file included deeper than the limit', () => {
+it('keeps the image of a file included deeper than the limit, and names it', () => {
   const chain = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`in/${i + 1}.inc`, `{{ ${i + 2}.inc }}\n`]));
   const { run, write } = project({ 'in/a.crv': '{{ 17.inc }}\n', 'in/17.inc': '![p](p.png)\n', 'in/p.png': 'pic', ...chain });
   run();
   write('in/a.crv', '{{ 1.inc }}\n');
-  expect(run().removed).toEqual([]);
+  const report = run();
+  expect(report.removed).toEqual([]);
+  expect(report.concepts[0].losses[0].message).toMatch(/^Include "17\.inc" was not expanded: .*16/);
 });
 
 describe('the search for files that Carve did not include', () => {
