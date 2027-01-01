@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { exportBundle, type ExportOptions } from './bundle.js';
@@ -20,6 +20,7 @@ function project(files: Record<string, string>) {
   };
   for (const [name, content] of Object.entries(files)) write(name, content);
   return {
+    path,
     write,
     remove: (name: string) => rmSync(path(name)),
     exists: (name: string) => existsSync(path(name)),
@@ -123,5 +124,41 @@ describe('a document with an include that fails for another reason', () => {
     remove('in/b.crv');
     write('in/a.crv', '{{ part.txt#none }}\n');
     expect(run('in/out')).toMatchObject({ removed: ['b.md'], kept: [] });
+  });
+
+  it.each([['x.crv', 'y.crv'], ['y.crv', 'x.crv']])('keeps files until each such document was exported again or is gone: %s', (fixed, linked) => {
+    const { run, path, write, remove, exists } = project({ 'in/a.crv': 'A\n', 'in/b.crv': 'B\n', 'in/x.crv': 'X\n', 'in/y.crv': 'Y\n', 'in/part.txt': '{{ out/b.md }}\n' });
+    run('in/out');
+    remove('in/b.crv');
+    write('in/x.crv', '{{ part.txt#none }}\n');
+    write('in/y.crv', '{{ part.txt#none }}\n');
+    expect(run('in/out').removed).toEqual([]);
+    // The export does not read a link.
+    renameSync(path(`in/${linked}`), path('real.crv'));
+    symlinkSync(path('real.crv'), path(`in/${linked}`));
+    write(`in/${fixed}`, 'fixed\n');
+    for (let i = 0; i < 2; i += 1) expect(run('in/out')).toMatchObject({ removed: [], kept: [{ file: 'b.md', reason: expect.stringContaining(`/${linked} has`) }] });
+    expect(exists('in/out/b.md')).toBe(true);
+    remove(`in/${linked}`);
+    expect(run('in/out').removed).toEqual(['b.md', linked.replace('.crv', '.md')]);
+  });
+
+  it('keeps files when 100 other failures may hide the limit of an include of code', () => {
+    const { run, write, remove } = project({ 'in/a.crv': 'x\n', 'in/b.crv': 'B\n', 'in/x.txt': 'code\n' });
+    run();
+    remove('in/b.crv');
+    write('in/a.crv', `${'{{ none.inc }}\n\n'.repeat(1000)}{{ x.txt @code }}\n`);
+    expect(run()).toMatchObject({ removed: [], kept: [{ file: 'b.md' }] });
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0).each(['{{ x.txt }}', '{{ x.txt @code }}'])('keeps files when an included file cannot be read: %s', (include) => {
+    const { run, path, write, remove } = project({ 'in/a.crv': 'x\n', 'in/b.crv': 'B\n', 'in/x.txt': 'text\n' });
+    run();
+    remove('in/b.crv');
+    write('in/a.crv', `${include}\n`);
+    chmodSync(path('in/x.txt'), 0);
+    expect(run()).toMatchObject({ removed: [], kept: [{ file: 'b.md' }] });
+    chmodSync(path('in/x.txt'), 0o644);
+    expect(run()).toMatchObject({ removed: ['b.md'], kept: [] });
   });
 });

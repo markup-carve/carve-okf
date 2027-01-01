@@ -75,8 +75,9 @@ and has includes of its own. An included file without read permission counts too
 any existing file that cannot be included when more than 100 includes of the document fail.
 From then on no export into this output directory removes a file,
 also not one of another input directory. The report names each file that stays for this reason,
-and the document. Correct the include and export its input directory again; the next exports
-then remove what is left over. If that input directory no longer exists, delete
+and the document. Correct the include, or delete the document, and export its input directory
+again; the next exports then remove what is left over. An export that does not read the
+document, as behind a symbolic link, changes nothing. If that input directory no longer exists, delete
 `.carve-okf.json` and export the others again. Files that were left over by then stay until
 you delete them.
 

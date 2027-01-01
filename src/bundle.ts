@@ -104,6 +104,7 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
   const included = new Set<string>();
   const resolver = includeResolver(inDir, included);
   const unexpanded = new UnexpandedIncludes(resolver);
+  const documents = new Map<string, boolean>();
   const parsed: Parsed[] = files.map((file) => {
     const slug = file.slice(0, -'.crv'.length);
     const src = readFileSync(join(inDir, file), 'utf8');
@@ -116,7 +117,7 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
         isCut = suppressedDiagnostics > 0;
       }),
     );
-    unexpanded.resolve(tree, file, isLimited, isCut);
+    documents.set(file, unexpanded.resolve(tree, file, isLimited, isCut));
     // Read before the merge, which moves footnotes out of the included files.
     const ownHeadings = new Set(treeHeadingIds(tree, false));
     mergeIncludes(tree, dir);
@@ -170,7 +171,7 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
   writeIndex(outDir, concepts);
   const logIsStub = writeLog(outDir, inDir, concepts.length);
   const written = ['index.md', 'log.md', ...concepts.flatMap((c) => [`${c.slug}.md`, ...c.assetsCopied])];
-  const removed = bundleFiles.finish(written, [...assetRegistry.bySource.keys(), ...included], unexpanded.incomplete);
+  const removed = bundleFiles.finish(written, [...assetRegistry.bySource.keys(), ...included], documents);
   return { concepts, logIsStub, removed, kept: bundleFiles.kept };
 }
 

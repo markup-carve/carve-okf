@@ -83,36 +83,34 @@ export function withLimits(losses: Diagnostic[], tree: DocumentNode): Diagnostic
  * known. Use one for all documents of an export.
  */
 export class UnexpandedIncludes {
-  /** A document that may use files this export does not know of. */
-  incomplete: string | undefined;
-  private readonly asked = new Set<string>();
+  private readonly answers = new Map<string, boolean>();
 
   constructor(private readonly resolver: IncludeResolver) {}
 
   /**
    * @param isLimited Whether Carve refused an include of the document because of a limit.
    * @param isCut Whether Carve left out some of its reports, which could name a limit.
+   * @returns Whether all files that the document uses are known.
    */
-  resolve(tree: DocumentNode, file: string, isLimited: boolean, isCut: boolean): void {
-    if (isLimited) this.incomplete ??= file;
-    const walk = (node: Tree, from: string): void => {
-      if (this.incomplete !== undefined) return;
-      if (node.type === 'include' && !isExpanded(node) && this.mayUseMore(node, from, isCut)) this.incomplete = file;
+  resolve(tree: DocumentNode, file: string, isLimited: boolean, isCut: boolean): boolean {
+    const isKnown = (node: Tree, from: string): boolean => {
+      if (node.type === 'include' && !isExpanded(node) && this.mayUseMore(node, from, isCut)) return false;
       const inner = isExpanded(node) ? (node.file as string) : from;
-      for (const [, list] of childLists(node)) for (const child of list) walk(child, inner);
+      return childLists(node).every(([, list]) => list.every((child) => isKnown(child, inner)));
     };
-    walk(tree as unknown as Tree, file);
+    return !isLimited && isKnown(tree as unknown as Tree, file);
   }
 
   private mayUseMore(node: Tree, from: string, isCut: boolean): boolean {
     const path = node.path as string;
     const request = JSON.stringify([from, path, isCode(node), isCut]);
-    if (this.asked.has(request)) return false;
-    this.asked.add(request);
+    const known = this.answers.get(request);
+    if (known !== undefined) return known;
     const answer = this.resolver({ path, from, options: isCode(node) ? { code: true } : {} });
-    if (isCode(node)) return false;
-    if ('error' in answer) return answer.error === 'unreadable';
-    return isCut || (typeof answer.text === 'string' && answer.text.includes('{{'));
+    const mayUseMore =
+      'error' in answer ? answer.error === 'unreadable' : isCut || (!isCode(node) && typeof answer.text === 'string' && answer.text.includes('{{'));
+    this.answers.set(request, mayUseMore);
+    return mayUseMore;
   }
 }
 

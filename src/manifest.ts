@@ -82,8 +82,8 @@ function manifestText(outDir: string): string | undefined {
 interface Manifest {
   /** The listed files by input. */
   inputs: Map<string, Map<string, string>>;
-  /** By input, a document that may use files its last export did not know of. */
-  incomplete: Map<string, string>;
+  /** By input, the documents that may use files their last export did not know of. */
+  incomplete: Map<string, string[]>;
 }
 
 /**
@@ -101,11 +101,11 @@ function readManifest(outDir: string): Manifest {
     if (!files?.every(([file, hash]) => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && pathBelow(outDir, resolve(outDir, file)) === file)) return empty();
     inputs.set(input, new Map(files as [string, string][]));
   }
-  const notes = stored.incomplete ?? {};
+  const notes = 'incomplete' in stored ? stored.incomplete : {};
   if (!isRecord(notes)) return empty();
-  for (const [input, file] of Object.entries(notes)) {
-    if (typeof file !== 'string') return empty();
-    incomplete.set(input, file);
+  for (const [input, documents] of Object.entries(notes)) {
+    if (!Array.isArray(documents) || documents.length === 0 || !documents.every((file) => typeof file === 'string')) return empty();
+    incomplete.set(input, documents);
   }
   return { inputs, incomplete };
 }
@@ -189,21 +189,21 @@ export class BundleFiles {
    * it changed since, when it or a folder on its path is a symbolic link, when its source still
    * exists in any listed input, or when it is an image whose name still stands in a document of the
    * bundle. An export without any document removes nothing, since its input is more likely wrong than
-   * empty, and neither does one during which another export changed the list, or while the last export
-   * of any input did not know all files that its documents use.
+   * empty, and neither does one during which another export changed the list, or while a
+   * document of any input is noted whose files were not all known at its last export.
    *
    * @param written Bundle paths this export wrote.
    * @param sources Files this export read; one that lies in the bundle stays.
-   * @param incomplete A document that may use files this export does not know of.
+   * @param documents The documents this export read, and whether all files that each one uses are known.
    * @returns The bundle paths of the removed files.
    */
-  finish(written: string[], sources: Iterable<string>, incomplete?: string): string[] {
+  finish(written: string[], sources: Iterable<string>, documents: Map<string, boolean> = new Map()): string[] {
     const place = locate(this.inDir, this.outDir);
     if (!place) return [];
-    return withLock(join(place.root, `${MANIFEST_FILE}.lock`), () => this.update(place, written, sources, incomplete));
+    return withLock(join(place.root, `${MANIFEST_FILE}.lock`), () => this.update(place, written, sources, documents));
   }
 
-  private update({ root, input, key }: Place, written: string[], sources: Iterable<string>, incomplete?: string): string[] {
+  private update({ root, input, key }: Place, written: string[], sources: Iterable<string>, documents: Map<string, boolean>): string[] {
     const used = new Set([...sources].map(identity));
     const files = new Map<string, string>();
     for (const file of [...written].sort()) {
@@ -230,10 +230,12 @@ export class BundleFiles {
     const current = new Set([...own, ...others.map((file) => identity(join(root, file)))]);
     const linked = new Set(others.filter((file) => !isPlainFile(join(root, file))).map((file) => identity(join(root, file))));
     const isKept = manifestText(root) !== this.text || written.every((file) => RESERVED_FILES.has(file));
-    const note = incomplete ?? (isKept ? notes.get(key) : undefined);
-    if (note === undefined) notes.delete(key);
-    else notes.set(key, note);
-    const [unknown] = [...notes].map(([name, file]) => `${name}/${file} has an include that was not expanded, and it is not known what that one uses`);
+    // A document that this export did not read, such as one behind a link, says nothing new.
+    const noted = (notes.get(key) ?? []).filter((file) => isKept || (!documents.has(file) && mayExist(input, file)));
+    for (const [file, isKnown] of documents) if (!isKnown && !noted.includes(file)) noted.push(file);
+    if (noted.length > 0) notes.set(key, noted);
+    else notes.delete(key);
+    const [unknown] = [...notes].map(([name, [file]]) => `${name}/${file} has an include that was not expanded, and it is not known what that one uses`);
     // Two input directories may have swapped their names.
     const folders = [input, ...[...inputs.keys()].map((name) => resolve(root, name))];
     // Documents first, since a removed one no longer shows its images.
