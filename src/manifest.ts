@@ -69,21 +69,35 @@ function manifestText(outDir: string): string | undefined {
   return isPlainFile(path) ? attempt(() => readFileSync(path, 'utf8')) : undefined;
 }
 
+interface Manifest {
+  /** The listed files by input. */
+  inputs: Map<string, Map<string, string>>;
+  /** By input, a document that may use files its last export did not know of. */
+  incomplete: Map<string, string>;
+}
+
 /**
- * The listed files by input. A manifest that is missing or damaged in any place lists nothing, and
- * neither does one of version 1, which does not tell the inputs apart, so nothing is removed.
+ * A manifest that is missing or damaged in any place lists nothing, and neither does one of version 1,
+ * which does not tell the inputs apart, so nothing is removed.
  */
-function readManifest(outDir: string): Map<string, Map<string, string>> {
+function readManifest(outDir: string): Manifest {
+  const empty = (): Manifest => ({ inputs: new Map(), incomplete: new Map() });
   const text = manifestText(outDir);
   const stored = attempt(() => JSON.parse(text ?? '') as unknown);
-  const inputs = new Map<string, Map<string, string>>();
-  if (!isRecord(stored) || stored.version !== VERSION || !isRecord(stored.inputs)) return inputs;
+  const { inputs, incomplete } = empty();
+  if (!isRecord(stored) || stored.version !== VERSION || !isRecord(stored.inputs)) return empty();
   for (const [input, listed] of Object.entries(stored.inputs)) {
     const files = isRecord(listed) ? Object.entries(listed) : undefined;
-    if (!files?.every(([file, hash]) => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && pathBelow(outDir, resolve(outDir, file)) === file)) return new Map();
+    if (!files?.every(([file, hash]) => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && pathBelow(outDir, resolve(outDir, file)) === file)) return empty();
     inputs.set(input, new Map(files as [string, string][]));
   }
-  return inputs;
+  const notes = stored.incomplete ?? {};
+  if (!isRecord(notes)) return empty();
+  for (const [input, file] of Object.entries(notes)) {
+    if (typeof file !== 'string') return empty();
+    incomplete.set(input, file);
+  }
+  return { inputs, incomplete };
 }
 
 /**
@@ -127,12 +141,20 @@ function locate(inDir: string, outDir: string): Place | undefined {
   return { root, input, key: toPosix(relative(root, input)) };
 }
 
+/** A file that stays although this export did not write it, and why. */
+export interface KeptFile {
+  file: string;
+  reason: string;
+}
+
 /** The files of a bundle that earlier exports of one input wrote. Create it before the export reads its input. */
 export class BundleFiles {
   /** The state at the start of the export; a file written since then belongs to an export that ran beside this one. */
   private readonly stamps = new Map<string, string | undefined>();
   private readonly listed: Map<string, string>;
   private readonly text: string | undefined;
+  /** What the last `finish` could not prove to be unused. */
+  kept: KeptFile[] = [];
 
   constructor(
     private readonly inDir: string,
@@ -140,8 +162,7 @@ export class BundleFiles {
   ) {
     const place = locate(inDir, outDir);
     this.text = place && manifestText(place.root);
-    const inputs = place ? readManifest(place.root) : new Map<string, Map<string, string>>();
-    this.listed = inputs.get(place?.key ?? '') ?? new Map();
+    this.listed = (place && readManifest(place.root).inputs.get(place.key)) ?? new Map();
     if (place) for (const file of this.listed.keys()) this.stamps.set(file, stamp(join(place.root, file)));
   }
 
@@ -156,21 +177,23 @@ export class BundleFiles {
    * Removes the files an earlier export of the same input wrote and this one did not, and lists the
    * ones of this export. A file that several inputs write belongs to the last one. A file stays when
    * it changed since, when it or a folder on its path is a symbolic link, when its source still
-   * exists, or when it is an image whose name still stands in a document of the bundle. An export
-   * without any document removes nothing, since its input is more likely wrong than empty, and
-   * neither does one during which another export changed the list.
+   * exists, or when it is an image whose name still stands in a document of the
+   * bundle. An export without any document removes nothing, since its input is more likely wrong than
+   * empty, and neither does one during which another export changed the list, or while the last export
+   * of any input did not know all files that its documents use.
    *
    * @param written Bundle paths this export wrote.
    * @param sources Files this export read; one that lies in the bundle stays.
+   * @param incomplete A document that may use files this export does not know of.
    * @returns The bundle paths of the removed files.
    */
-  finish(written: string[], sources: Iterable<string>): string[] {
+  finish(written: string[], sources: Iterable<string>, incomplete?: string): string[] {
     const place = locate(this.inDir, this.outDir);
     if (!place) return [];
-    return withLock(join(place.root, `${MANIFEST_FILE}.lock`), () => this.update(place, written, sources));
+    return withLock(join(place.root, `${MANIFEST_FILE}.lock`), () => this.update(place, written, sources, incomplete));
   }
 
-  private update({ root, input, key }: Place, written: string[], sources: Iterable<string>): string[] {
+  private update({ root, input, key }: Place, written: string[], sources: Iterable<string>, incomplete?: string): string[] {
     const used = new Set([...sources].map(identity));
     const files = new Map<string, string>();
     for (const file of [...written].sort()) {
@@ -179,7 +202,7 @@ export class BundleFiles {
     }
 
     // Read again, since another export may have ended in the meantime.
-    const inputs = readManifest(root);
+    const { inputs, incomplete: notes } = readManifest(root);
     const listed = [...(inputs.get(key) ?? [])];
     inputs.delete(key);
     const writtenPaths = new Set(written);
@@ -197,6 +220,10 @@ export class BundleFiles {
     const current = new Set([...own, ...others.map((file) => identity(join(root, file)))]);
     const linked = new Set(others.filter((file) => !isPlainFile(join(root, file))).map((file) => identity(join(root, file))));
     const isKept = manifestText(root) !== this.text || written.every((file) => RESERVED_FILES.has(file));
+    const note = incomplete ?? (isKept ? notes.get(key) : undefined);
+    if (note === undefined) notes.delete(key);
+    else notes.set(key, note);
+    const [unknown] = [...notes].map(([name, file]) => `${name}/${file} has an include that was not expanded, and it is not known what that one uses`);
     // Documents first, since a removed one no longer shows its images.
     let readings: string[] | undefined;
     let isRead = false;
@@ -222,6 +249,11 @@ export class BundleFiles {
           continue;
         }
       }
+      if (unknown !== undefined) {
+        files.set(file, hash);
+        this.kept.push({ file, reason: unknown });
+        continue;
+      }
       try {
         // Another export writes its files before it waits for the lock.
         if (stamp(path) !== this.stamps.get(file)) continue;
@@ -239,7 +271,7 @@ export class BundleFiles {
       const byInput = Object.fromEntries(stored.map(([name, listing]) => [name, Object.fromEntries(listing)]));
       // Replaced as a whole, so that no other export reads half of it.
       const temporary = `${path}.${randomUUID()}.tmp`;
-      writeFileSync(temporary, `${JSON.stringify({ version: VERSION, inputs: byInput }, null, 2)}\n`, 'utf8');
+      writeFileSync(temporary, `${JSON.stringify({ version: VERSION, inputs: byInput, ...(notes.size > 0 && { incomplete: Object.fromEntries(notes) }) }, null, 2)}\n`, 'utf8');
       renameSync(temporary, path);
     }
     return removed.sort();

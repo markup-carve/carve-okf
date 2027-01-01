@@ -4,7 +4,7 @@ import yaml from 'js-yaml';
 import type { Diagnostic, DocumentNode } from '@markup-carve/carve';
 import { toMarkdown } from '@markup-carve/carve/export';
 import { inFile, parseCarve, type FrontMatterFormat } from './frontmatter.js';
-import { includeResolver, mergeIncludes, UnexpandedIncludes } from './includes.js';
+import { includeResolver, markLimits, mergeIncludes, UnexpandedIncludes, withLimits } from './includes.js';
 import { ALL_LOSSES, prepareTree } from './render.js';
 import { rewriteTreeLinks } from './links.js';
 import { encodePath } from './destinations.js';
@@ -12,7 +12,7 @@ import { copyTreeAssets, createAssetRegistry } from './assets.js';
 import { gitLog } from './log.js';
 import { listCrvFiles } from './files.js';
 import { RESERVED_FILES } from './import.js';
-import { BundleFiles } from './manifest.js';
+import { BundleFiles, type KeptFile } from './manifest.js';
 import { buildHeadingIndex, markdownAnchors, treeHeadingIds } from './headings.js';
 import { findDiagramFences, type DiagramFence } from './diagrams.js';
 import type { OkfProfileMode, PortabilityViolation } from './profile.js';
@@ -50,6 +50,8 @@ export interface ExportReport {
   logIsStub: boolean;
   /** Bundle paths of files an earlier export wrote and this one removed. */
   removed: string[];
+  /** Files an earlier export wrote and this one did not, which stay because something may still use them. */
+  kept: KeptFile[];
 }
 
 const OKF_PASSTHROUGH_KEYS = ['lang', 'author'];
@@ -106,8 +108,15 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
     const slug = file.slice(0, -'.crv'.length);
     const src = readFileSync(join(inDir, file), 'utf8');
     const dir = posix.dirname(file) === '.' ? '' : posix.dirname(file);
-    const { meta, format, tree } = inFile(file, () => parseCarve(src, { includes: { resolver, file } }));
-    unexpanded.resolve(tree, file);
+    let isLimited = false;
+    let isCut = false;
+    const { meta, format, tree } = inFile(file, () =>
+      parseCarve(src, { includes: { resolver, file } }, ({ tree: whole, diagnostics, suppressedDiagnostics }) => {
+        isLimited = markLimits(whole, diagnostics);
+        isCut = suppressedDiagnostics > 0;
+      }),
+    );
+    unexpanded.resolve(tree, file, isLimited, isCut);
     // Read before the merge, which moves footnotes out of the included files.
     const ownHeadings = new Set(treeHeadingIds(tree, false));
     mergeIncludes(tree, dir);
@@ -150,7 +159,7 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
       typeInjected: injected,
       frontMatterFormat: p.format,
       violations: p.violations,
-      losses,
+      losses: withLimits(losses, p.tree),
       unresolvedLinks,
       assetsCopied: asset.copied,
       assetsMissing: asset.missing,
@@ -161,8 +170,8 @@ export function exportBundle(inDir: string, outDir: string, opts: ExportOptions 
   writeIndex(outDir, concepts);
   const logIsStub = writeLog(outDir, inDir, concepts.length);
   const written = ['index.md', 'log.md', ...concepts.flatMap((c) => [`${c.slug}.md`, ...c.assetsCopied])];
-  const removed = bundleFiles.finish(written, [...assetRegistry.bySource.keys(), ...included]);
-  return { concepts, logIsStub, removed };
+  const removed = bundleFiles.finish(written, [...assetRegistry.bySource.keys(), ...included], unexpanded.incomplete);
+  return { concepts, logIsStub, removed, kept: bundleFiles.kept };
 }
 
 function writeIndex(outDir: string, concepts: ConceptReport[]): void {

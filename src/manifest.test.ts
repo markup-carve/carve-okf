@@ -63,6 +63,7 @@ describe('a second export into the same directory', () => {
     ['holding a value that is no hash', (text: string) => text.replace(/"a\.md": "\w+"/, '"a.md": 1')],
     ['holding a cut hash', (text: string) => text.replace(/"a\.md": "\w+"/, '"a.md": "ab12"')],
     ['holding a list for another input that is no object', (text: string) => text.replace('"inputs": {', '"inputs": { "../x": [],')],
+    ['holding a damaged note on includes', (text: string) => text.replace('"inputs": {', '"incomplete": { "../in": 1 }, "inputs": {')],
     ['naming a file outside the bundle', (text: string) => text.replace('"a.md"', '"../a.md"')],
   ])('removes nothing when the manifest is %s', (_, damage) => {
     const { run, remove, manifest, exists } = bundle(FILES);
@@ -526,5 +527,37 @@ describe('exports of two inputs into the same directory', () => {
     remove('new/sub/b.crv');
     expect(run('new')).toEqual([]);
     expect(exists('out/sub/b.md')).toBe(true);
+  });
+
+  describe('when one of them has more includes than Carve expands', () => {
+    const FULL = '{{ filler.inc }}\n\n'.repeat(1000);
+    const SHARED = { 'a/p.crv': 'P\n', 'a/x.crv': 'X\n', 'b/filler.inc': 'F\n', 'b/use.crv': `${FULL}{{ out/p.md }}\n` };
+
+    it('keeps the files of the other one until all includes are known', () => {
+      const { run, write, remove, path, exists } = bundle(SHARED);
+      run('a', 'b/out');
+      run('b', 'b/out');
+      remove('a/p.crv');
+      for (let i = 0; i < 2; i += 1) {
+        const { removed, kept } = exportBundle(path('a'), path('b/out'));
+        expect([removed, kept]).toEqual([[], [{ file: 'p.md', reason: expect.stringContaining('/use.crv has an include') }]]);
+      }
+      expect(exists('b/out/p.md')).toBe(true);
+      write('b/use.crv', 'U\n');
+      expect(run('b', 'b/out')).toEqual([]);
+      expect(run('a', 'b/out')).toEqual(['p.md']);
+    });
+
+    it('still keeps them after an export that found no document', () => {
+      const { run, remove, path, exists } = bundle(SHARED);
+      run('a', 'b/out');
+      run('b', 'b/out');
+      renameSync(path('b/use.crv'), path('b/use.txt'));
+      run('b', 'b/out');
+      renameSync(path('b/use.txt'), path('b/use.crv'));
+      remove('a/p.crv');
+      expect(run('a', 'b/out')).toEqual([]);
+      expect(exists('b/out/p.md')).toBe(true);
+    });
   });
 });
