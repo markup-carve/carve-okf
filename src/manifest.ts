@@ -43,6 +43,22 @@ function stamp(path: string): string | undefined {
   return stats && `${stats.dev}:${stats.ino}:${stats.ctimeNs}`;
 }
 
+/** Stays the same when a directory is renamed. The birth time tells it from a later one that got the same inode. */
+function folderId(path: string): string | undefined {
+  const stats = attempt(() => statSync(path, { bigint: true }));
+  return stats?.birthtimeNs ? `${stats.dev}:${stats.ino}:${stats.birthtimeNs}` : undefined;
+}
+
+/** Whether nothing stands at `path`, as opposed to something that cannot be looked at. */
+function isGone(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (error) {
+    return ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
+  }
+}
+
 /** Whether `path` is a file, not a link to one. */
 const isPlainFile = (path: string): boolean => attempt(() => lstatSync(path).isFile()) ?? false;
 
@@ -69,21 +85,41 @@ function manifestText(outDir: string): string | undefined {
   return isPlainFile(path) ? attempt(() => readFileSync(path, 'utf8')) : undefined;
 }
 
+/** The listed files by input, and the id each input directory had at its last export. */
+interface Manifest {
+  inputs: Map<string, Map<string, string>>;
+  folders: Map<string, unknown>;
+}
+
+/**
+ * Takes the files that earlier exports of one input wrote out of the manifest. An input directory that
+ * was renamed since, or whose bundle moved, is listed by its old path.
+ */
+function takeListed({ inputs, folders }: Manifest, input: string, key: string): [string, string][] {
+  const id = folderId(input);
+  const keys = [...inputs.keys()].filter((name) => name === key || (id !== undefined && folders.get(name) === id));
+  const listed = keys.flatMap((name) => [...inputs.get(name)!]);
+  for (const name of keys) inputs.delete(name);
+  return listed;
+}
+
 /**
  * The listed files by input. A manifest that is missing or damaged in any place lists nothing, and
  * neither does one of version 1, which does not tell the inputs apart, so nothing is removed.
  */
-function readManifest(outDir: string): Map<string, Map<string, string>> {
+function readManifest(outDir: string): Manifest {
   const text = manifestText(outDir);
   const stored = attempt(() => JSON.parse(text ?? '') as unknown);
   const inputs = new Map<string, Map<string, string>>();
-  if (!isRecord(stored) || stored.version !== VERSION || !isRecord(stored.inputs)) return inputs;
+  const folders = new Map<string, unknown>();
+  if (!isRecord(stored) || stored.version !== VERSION || !isRecord(stored.inputs)) return { inputs, folders };
   for (const [input, listed] of Object.entries(stored.inputs)) {
     const files = isRecord(listed) ? Object.entries(listed) : undefined;
-    if (!files?.every(([file, hash]) => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && pathBelow(outDir, resolve(outDir, file)) === file)) return new Map();
+    if (!files?.every(([file, hash]) => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && pathBelow(outDir, resolve(outDir, file)) === file)) return { inputs: new Map(), folders };
     inputs.set(input, new Map(files as [string, string][]));
   }
-  return inputs;
+  if (isRecord(stored.folders)) for (const [input, id] of Object.entries(stored.folders)) folders.set(input, id);
+  return { inputs, folders };
 }
 
 /**
@@ -148,8 +184,7 @@ export class BundleFiles {
   ) {
     const place = locate(inDir, outDir);
     this.text = place && manifestText(place.root);
-    const inputs = place ? readManifest(place.root) : new Map<string, Map<string, string>>();
-    this.listed = inputs.get(place?.key ?? '') ?? new Map();
+    this.listed = new Map(place && takeListed(readManifest(place.root), place.input, place.key));
     if (place) for (const file of this.listed.keys()) this.stamps.set(file, stamp(join(place.root, file)));
   }
 
@@ -162,7 +197,7 @@ export class BundleFiles {
 
   /**
    * Removes the files an earlier export of the same input wrote and this one did not, and lists the
-   * ones of this export. A file that several inputs write belongs to the last one. A file stays when
+   * ones of this export. A renamed input directory is still the same input. A file that several inputs write belongs to the last one. A file stays when
    * it changed since, when it or a folder on its path is a symbolic link, when its source still
    * exists, or when it is an image whose name still stands in a document of the bundle. An export
    * without any document removes nothing, since its input is more likely wrong than empty, and
@@ -189,9 +224,9 @@ export class BundleFiles {
     }
 
     // Read again, since another export may have ended in the meantime.
-    const inputs = readManifest(root);
-    const listed = [...(inputs.get(key) ?? [])];
-    inputs.delete(key);
+    const manifest = readManifest(root);
+    const listed = takeListed(manifest, input, key);
+    const { inputs, folders } = manifest;
     const writtenPaths = new Set(written);
     const own = new Set(written.map((file) => identity(join(root, file))));
     for (const other of inputs.values()) {
@@ -248,13 +283,20 @@ export class BundleFiles {
       }
     }
 
+    for (const [other, listing] of inputs) {
+      if (!isGone(resolve(root, other))) continue;
+      const reason = `its input directory ${other} is gone, and it is not certain that this one replaces it`;
+      for (const [file, hash] of listing) if (isPlainFile(join(root, file)) && contentHash(join(root, file)) === hash) this.kept.push({ file, reason });
+    }
+
     const path = join(root, MANIFEST_FILE);
     if (isPlainFile(path) || stamp(path) === undefined) {
       const stored = [...inputs.set(key, files)].filter(([, listing]) => listing.size > 0).sort(([a], [b]) => (a < b ? -1 : 1));
       const byInput = Object.fromEntries(stored.map(([name, listing]) => [name, Object.fromEntries(listing)]));
+      const ids = stored.map(([name]) => [name, name === key ? folderId(input) : folders.get(name)] as const).filter(([, id]) => id !== undefined);
       // Replaced as a whole, so that no other export reads half of it.
       const temporary = `${path}.${randomUUID()}.tmp`;
-      writeFileSync(temporary, `${JSON.stringify({ version: VERSION, inputs: byInput }, null, 2)}\n`, 'utf8');
+      writeFileSync(temporary, `${JSON.stringify({ version: VERSION, inputs: byInput, folders: Object.fromEntries(ids) }, null, 2)}\n`, 'utf8');
       renameSync(temporary, path);
     }
     return removed.sort();

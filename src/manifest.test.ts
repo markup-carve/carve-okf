@@ -519,12 +519,58 @@ describe('exports of two inputs into the same directory', () => {
     expect(exists('y/out/c.md')).toBe(true);
   });
 
-  it('takes a renamed input directory for another input', () => {
-    const { run, remove, path, exists } = bundle(FILES);
+  it('removes what a renamed input directory no longer gives', () => {
+    const { run, remove, path, exists } = bundle(TWO);
     run('in');
+    run('other');
     renameSync(path('in'), path('new'));
     remove('new/sub/b.crv');
-    expect(run('new')).toEqual([]);
-    expect(exists('out/sub/b.md')).toBe(true);
+    expect(run('new')).toEqual(['assets/p.png', 'sub/b.md']);
+    expect(exists('out/c.md') && exists('out/sub/d.md') && exists('new/a.crv') && exists('new/sub/p.png')).toBe(true);
+    expect([run('new'), run('other')]).toEqual([[], []]);
+  });
+
+  it('knows an input directory again after the output directory moved alone', () => {
+    const { run, remove, path, exists } = bundle(FILES);
+    run();
+    mkdirSync(path('far'));
+    renameSync(path('out'), path('far/out'));
+    remove('in/sub/b.crv');
+    expect(run('in', 'far/out')).toEqual(['assets/p.png', 'sub/b.md']);
+    expect(exists('in/a.crv') && exists('in/sub/p.png')).toBe(true);
+  });
+
+  it('keeps changed and foreign files of a renamed input directory', () => {
+    const { run, remove, write, path, exists } = bundle(FILES);
+    run();
+    write('out/sub/b.md', 'edited\n');
+    write('out/own.md', 'mine\n');
+    renameSync(path('in'), path('new'));
+    remove('new/sub/b.crv');
+    expect(run('new')).toEqual(['assets/p.png']);
+    expect(exists('out/sub/b.md') && exists('out/own.md')).toBe(true);
+  });
+
+  it.each([
+    ['the list does not say which directory it was', true],
+    ['another directory took its place', false],
+  ])('keeps and names the files of a directory that is gone when %s', (_, isRenamed) => {
+    const { run, remove, write, path, manifest } = bundle(FILES);
+    run();
+    if (isRenamed) {
+      writeFileSync(manifest, readFileSync(manifest, 'utf8').replace(/"folders": \{[^}]*\}/, '"folders": {}'));
+      renameSync(path('in'), path('new'));
+      remove('new/sub/b.crv');
+    } else {
+      rmSync(path('in'), { recursive: true });
+      write('new/a.crv', 'A\n');
+    }
+    const reason = 'its input directory ../in is gone, and it is not certain that this one replaces it';
+    for (let i = 0; i < 2; i += 1) {
+      const { removed, kept } = exportBundle(path('new'), path('out'));
+      expect([removed, kept]).toEqual([[], [{ file: 'assets/p.png', reason }, { file: 'sub/b.md', reason }]]);
+    }
+    remove('out/sub/b.md', 'out/assets/p.png');
+    expect(exportBundle(path('new'), path('out')).kept).toEqual([]);
   });
 });

@@ -68,9 +68,13 @@ An export that fails removes nothing. It also fails where a directory of the bun
 stands in the place of a new file, or the reverse; delete that one first. Empty
 directories stay. Several input directories can share an output
 directory. A file that two of them write belongs to the one exported last, and
-`index.md` and `log.md` describe that one. Input directories are told apart by their
-path relative to the output directory, so after you rename or move one of them alone,
-the files of its old path stay until you delete them.
+`index.md` and `log.md` describe that one.
+
+Input directories are told apart by their path relative to the output directory. After you
+rename one or move it on the same disk, the next export of it knows it again. That does not
+work after a copy, a fresh checkout or a move to another disk, or for a list that 0.2.3
+wrote. Then the files of the old path stay, and the report names them: delete them when you
+no longer need them.
 
 While an export updates its list, it holds the lock `.carve-okf.json.lock` in the output
 directory. Another export waits up to 10 seconds for it, then stops with status 1 and names
