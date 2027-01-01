@@ -127,12 +127,20 @@ function locate(inDir: string, outDir: string): Place | undefined {
   return { root, input, key: toPosix(relative(root, input)) };
 }
 
+/** A file that stays although this export did not write it, and why. */
+export interface KeptFile {
+  file: string;
+  reason: string;
+}
+
 /** The files of a bundle that earlier exports of one input wrote. Create it before the export reads its input. */
 export class BundleFiles {
   /** The state at the start of the export; a file written since then belongs to an export that ran beside this one. */
   private readonly stamps = new Map<string, string | undefined>();
   private readonly listed: Map<string, string>;
   private readonly text: string | undefined;
+  /** What the last `finish` could not prove to be unused. */
+  kept: KeptFile[] = [];
 
   constructor(
     private readonly inDir: string,
@@ -162,15 +170,17 @@ export class BundleFiles {
    *
    * @param written Bundle paths this export wrote.
    * @param sources Files this export read; one that lies in the bundle stays.
+   * @param incomplete A document that may include files this export does not know of; then an image
+   *   stays, and so does a document of the bundle when the bundle lies in the input.
    * @returns The bundle paths of the removed files.
    */
-  finish(written: string[], sources: Iterable<string>): string[] {
+  finish(written: string[], sources: Iterable<string>, incomplete?: string): string[] {
     const place = locate(this.inDir, this.outDir);
     if (!place) return [];
-    return withLock(join(place.root, `${MANIFEST_FILE}.lock`), () => this.update(place, written, sources));
+    return withLock(join(place.root, `${MANIFEST_FILE}.lock`), () => this.update(place, written, sources, incomplete));
   }
 
-  private update({ root, input, key }: Place, written: string[], sources: Iterable<string>): string[] {
+  private update({ root, input, key }: Place, written: string[], sources: Iterable<string>, incomplete?: string): string[] {
     const used = new Set([...sources].map(identity));
     const files = new Map<string, string>();
     for (const file of [...written].sort()) {
@@ -221,6 +231,11 @@ export class BundleFiles {
           files.set(file, hash);
           continue;
         }
+      }
+      if (incomplete !== undefined && (!isDocument(file) || pathBelow(input, root) !== undefined)) {
+        files.set(file, hash);
+        this.kept.push({ file, reason: `${incomplete} has more includes than an export follows, and one of them may use it` });
+        continue;
       }
       try {
         // Another export writes its files before it waits for the lock.

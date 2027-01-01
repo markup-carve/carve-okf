@@ -1,6 +1,6 @@
 import yaml from 'js-yaml';
 import * as toml from 'smol-toml';
-import { parse, type DocumentNode, type FrontmatterNode, type ParseOptions } from '@markup-carve/carve';
+import { parse, parseWithDiagnostics, type DocumentNode, type FrontmatterNode, type ParseOptions, type ParseResult } from '@markup-carve/carve';
 
 export type FrontMatterFormat = 'yaml' | 'toml' | 'json' | 'unknown' | 'none';
 
@@ -116,10 +116,20 @@ export function withDashedToml(source: string): string {
   });
 }
 
-/** Parses a whole Carve source, since a `---` that is text would open front matter in a body parsed on its own. */
-export function parseCarve(source: string, options: ParseOptions = {}): Omit<SplitFrontMatter, 'body'> & { tree: DocumentNode } {
+/**
+ * Parses a whole Carve source, since a `---` that is text would open front matter in a body parsed on its own.
+ *
+ * @param inspect Gets the parse result with the front matter still in the tree, as the paths of its diagnostics count it.
+ */
+export function parseCarve(
+  source: string,
+  options: ParseOptions = {},
+  inspect?: (result: ParseResult) => void,
+): Omit<SplitFrontMatter, 'body'> & { tree: DocumentNode } {
   const toml = TOML_RE.exec(source)?.[1];
-  const tree = parse(withDashedToml(source), options);
+  const result = parseWithDiagnostics(withDashedToml(source), options);
+  inspect?.(result);
+  const { tree } = result;
   // Only a block at the start is the document's own; a later one stays in the body.
   if (tree.children[0]?.type !== 'frontmatter') return { meta: {}, format: 'none', tree };
   const block = tree.children.shift() as FrontmatterNode;

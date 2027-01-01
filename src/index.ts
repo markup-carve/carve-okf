@@ -1,5 +1,6 @@
 export { exportBundle } from './bundle.js';
 export type { ExportOptions, ExportReport, ConceptReport } from './bundle.js';
+export type { KeptFile } from './manifest.js';
 export { importBundle, RESERVED_FILES } from './import.js';
 export type { ImportOptions, ImportReport, ImportedConcept } from './import.js';
 export { validateBundle } from './validate.js';

@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { parse, type DocumentNode, type IncludeOptions, type IncludeResolver } from '@markup-carve/carve';
+import type { Diagnostic, DocumentNode, IncludeResolver } from '@markup-carve/carve';
 import { fileSystemResolver } from '@markup-carve/carve/node';
 import { encodePath, isExternal, splitDestination } from './destinations.js';
 import { withDashedToml } from './frontmatter.js';
@@ -49,38 +49,66 @@ const isCode = (node: Tree): boolean => optionOf(node, 'code') !== undefined;
 const isPartial = (node: Tree): boolean =>
   node.section !== undefined || optionOf(node, 'lines') !== undefined || optionOf(node, 'region') !== undefined;
 
+/** The codes of an include that Carve would expand if the document were smaller. */
+const LIMIT_CODES = new Set(['include-budget', 'include-depth']);
+
+/** `include_count` and `include_bytes` of the Carve spec. */
+const MAX_INCLUDES = 1000;
+const MAX_BYTES = 8_388_608;
+
+/** Whether Carve left an include out because of a limit; it lists 100 refusals at most, so more of them may hide one. */
+export function isLimited(diagnostics: Diagnostic[], suppressed: number): boolean {
+  return suppressed > 0 || diagnostics.some(({ code }) => LIMIT_CODES.has(code));
+}
+
+// A bare path, one in double quotes, or one in curly quotes; an unclosed curly quote takes its line, so that no later one reads it again.
+const DIRECTIVE_RE = /\{\{ +(?:([^ #@}"\u201C\n]+)|"((?:\\.|[^"\\\n])+)"|\u201C([^\u201D\n]+)(?:\u201D|$))/gm;
+
+/** The paths of everything in `text` that looks like an include, since a selection of lines can turn code into one. */
+function includedPaths(text: string): string[] {
+  return [...text.matchAll(DIRECTIVE_RE)].map(([, bare, quoted, curly]) => bare ?? curly ?? quoted.replace(/\\([!-/:-@[-`{-~])/g, '$1'));
+}
+
 /**
  * Asks a resolver for the files that a tree includes but Carve did not expand, and for the files those
- * include, since Carve stops at its limits and an export must not remove an included file. Use one
- * for all documents of an export: it reads each file once.
+ * include, since an export must not remove an included file. Use one for all documents of an export:
+ * it reads each file once.
  */
 export class UnexpandedIncludes {
+  /** The document whose includes are not all known, because it passes a limit of Carve or of this search. */
+  incomplete: string | undefined;
   private readonly asked = new Set<string>();
-  private readonly parsed = new Set<string>();
+  private readonly searched = new Set<string>();
 
   constructor(private readonly resolver: IncludeResolver) {}
 
-  resolve(tree: DocumentNode, file: string): void {
-    const pending: { node: Tree; from: string }[] = [{ node: tree as unknown as Tree, from: file }];
-    for (let next = pending.pop(); next; next = pending.pop()) {
-      const { node, from } = next;
-      const target = node.type === 'include' && !isExpanded(node) ? this.read(node, from) : undefined;
-      if (target) pending.push(target);
+  /** @param isLimited Whether Carve left an include of the document out because of a limit. */
+  resolve(tree: DocumentNode, file: string, isLimited: boolean): void {
+    if (isLimited) this.incomplete ??= file;
+    const pending: { path: string; from: string; isCode: boolean }[] = [];
+    const walk = (node: Tree, from: string): void => {
+      if (node.type === 'include' && !isExpanded(node)) pending.push({ path: node.path as string, from, isCode: isCode(node) });
       const inner = isExpanded(node) ? (node.file as string) : from;
-      for (const [, list] of childLists(node)) for (const child of list) pending.push({ node: child, from: inner });
+      for (const [, list] of childLists(node)) for (const child of list) walk(child, inner);
+    };
+    walk(tree as unknown as Tree, file);
+    let reads = 0;
+    let bytes = 0;
+    for (let next = pending.pop(); next && !this.incomplete; next = pending.pop()) {
+      const { path, from, isCode } = next;
+      const request = JSON.stringify([from, path, isCode]);
+      if (this.asked.has(request)) continue;
+      this.asked.add(request);
+      const answer = this.resolver({ path, from, options: isCode ? { code: true } : {} });
+      reads += 1;
+      if (!isCode && 'text' in answer && typeof answer.text === 'string') {
+        bytes += answer.text.length;
+        const paths = this.searched.has(answer.id) ? [] : includedPaths(answer.text);
+        this.searched.add(answer.id);
+        for (const inner of paths) pending.push({ path: inner, from: answer.id, isCode: false });
+      }
+      if (reads >= MAX_INCLUDES || bytes >= MAX_BYTES) this.incomplete = file;
     }
-  }
-
-  /** The tree of the file that `node` names, unless it was read before or holds no Carve. */
-  private read(node: Tree, from: string): { node: Tree; from: string } | undefined {
-    const path = node.path as string;
-    const request = JSON.stringify([from, path, isCode(node)]);
-    if (this.asked.has(request)) return undefined;
-    this.asked.add(request);
-    const answer = this.resolver({ path, from, options: (node.options ?? {}) as IncludeOptions });
-    if (isCode(node) || !('text' in answer) || typeof answer.text !== 'string' || this.parsed.has(answer.id)) return undefined;
-    this.parsed.add(answer.id);
-    return { node: parse(answer.text) as unknown as Tree, from: answer.id };
   }
 }
 

@@ -55,6 +55,8 @@ output directory; keep it with the bundle. These files stay:
 - a symbolic link and everything behind one
 - a file that a document includes, and an image whose name still stands in a Markdown
   file of the bundle
+- an image, when a document has more includes than an export follows, and also a document
+  when the output directory lies in the input directory; the report names each of these files
 - a document whose source still exists, as in a linked folder, which the export does
   not read
 - all files when the input directory holds no document, or when another export into the
