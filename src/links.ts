@@ -170,6 +170,45 @@ export function treeDestinations(tree: DocumentNode): unknown[] {
   return found;
 }
 
+// Written the same in any link, without an escape, an encoding or angle brackets.
+const PLAIN_DEST_RE = /^[A-Za-z0-9_./#-]+$/;
+
+/**
+ * `source` with the changed destinations, where every one stands plainly at the end of its link or
+ * image; undefined where the tree has to be written anew, which takes ten times as long.
+ *
+ * @param parsed The tree of `source`, with positions.
+ * @param before The destinations of the imported tree that `source` was written from.
+ * @param after  The same destinations after the rewrite.
+ */
+export function replaceDestinations(source: string, parsed: DocumentNode, before: unknown[], after: unknown[]): string | undefined {
+  const bytes = Buffer.from(source, 'utf8');
+  const edits: { at: number; old: string; href: string }[] = [];
+  let index = 0;
+  let isPlain = true;
+  eachDestination(parsed as unknown as Tree, (node, field) => {
+    const old = before[index];
+    const href = after[index];
+    index += 1;
+    isPlain &&= node[field] === old;
+    if (!isPlain || old === href) return;
+    const end = (node.pos as { endOffset: number } | undefined)?.endOffset ?? 0;
+    const at = end - 1 - String(old).length;
+    isPlain = !node.key && [old, href].every((dest) => PLAIN_DEST_RE.test(String(dest))) && bytes.toString('utf8', at - 2, end) === `](${old})`;
+    edits.push({ at, old: old as string, href: href as string });
+  });
+  if (!isPlain || index !== before.length) return undefined;
+  // A link ends after an image in its text, but is visited first.
+  edits.sort((a, b) => a.at - b.at);
+  const parts: string[] = [];
+  let from = 0;
+  for (const { at, old, href } of edits) {
+    parts.push(bytes.toString('utf8', from, at), href);
+    from = at + old.length;
+  }
+  return parts.join('') + bytes.toString('utf8', from);
+}
+
 /** {@link rewriteLinksToCarve} on an imported tree, in place; returns the unresolved targets. */
 export function rewriteTreeLinksToCarve(
   tree: DocumentNode,
