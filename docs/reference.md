@@ -56,7 +56,8 @@ output directory; keep it with the bundle. These files stay:
 - a file that a document includes, and an image whose name still stands in a Markdown
   file of the bundle
 - a document whose source still exists, as in a linked folder, which the export does
-  not read
+  not read, or in another input directory of the list
+- all files while it is not known what every document uses, see below
 - all files when the input directory holds no document, or when another export into the
   same output directory ended meanwhile; the next export then removes what is left over
 - all files when `.carve-okf.json` is missing or damaged, or comes from an older
@@ -66,9 +67,23 @@ An export that fails removes nothing. It also fails where a directory of the bun
 stands in the place of a new file, or the reverse; delete that one first. Empty
 directories stay. Several input directories can share an output
 directory. A file that two of them write belongs to the one exported last, and
-`index.md` and `log.md` describe that one. Input directories are told apart by their
-path relative to the output directory, so after you rename or move one of them alone,
-the files of its old path stay until you delete them.
+`index.md` and `log.md` describe that one.
+
+An include that was not expanded can lead to files the export does not know of. This is the
+case when a document reaches a limit of Carve, or when a file is found but cannot be included
+and has includes of its own. An included file without read permission counts too, and so does
+any existing file that cannot be included when more than 100 includes of the document fail.
+From then on no export into this output directory removes a file,
+also not one of another input directory. The report names each file that stays for this reason,
+and the document. Correct the include, or delete the document, and export its input directory
+again; the next exports then remove what is left over. An export that does not read the
+document, as behind a symbolic link, changes nothing. If that input directory no longer exists, delete
+`.carve-okf.json` and export the others again. Files that were left over by then stay until
+you delete them.
+
+Input directories are told apart by their path relative to the output directory. After you
+rename or move one of them alone, the files of its old path stay, and the report names those
+that did not change and were not written again. Delete them when you no longer need them.
 
 While an export updates its list, it holds the lock `.carve-okf.json.lock` in the output
 directory. Another export waits up to 10 seconds for it, then stops with status 1 and names
@@ -157,7 +172,8 @@ Portability is reported from two complementary, engine-backed sources:
 - Includes (`{{ part.crv }}`) expanded from files below the input directory. Links,
   images and footnotes of an included file keep their meaning in the including one.
   An include that cannot be read stays as its source line and is reported. One
-  document expands at most 1,000 includes; further ones also stay and are reported.
+  document expands at most 1,000 includes; further ones also stay. The report names the
+  limit for the first ones; Carve gives the reason for at most 100 includes of a document.
 - Local images copied into `assets/` and their paths rewritten. A fragment such as
   `diagram.svg#part` is kept.
 - A git-derived `log.md` (a generated stub when the input is not under version

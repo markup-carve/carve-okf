@@ -63,6 +63,9 @@ describe('a second export into the same directory', () => {
     ['holding a value that is no hash', (text: string) => text.replace(/"a\.md": "\w+"/, '"a.md": 1')],
     ['holding a cut hash', (text: string) => text.replace(/"a\.md": "\w+"/, '"a.md": "ab12"')],
     ['holding a list for another input that is no object', (text: string) => text.replace('"inputs": {', '"inputs": { "../x": [],')],
+    ['holding a damaged note on includes', (text: string) => text.replace('"inputs": {', '"incomplete": { "../in": 1 }, "inputs": {')],
+    ['holding an empty note on includes', (text: string) => text.replace('"inputs": {', '"incomplete": null, "inputs": {')],
+    ['holding a damaged list of documents', (text: string) => text.replace('"inputs": {', '"incomplete": { "../in": ["a.crv", 1] }, "inputs": {')],
     ['naming a file outside the bundle', (text: string) => text.replace('"a.md"', '"../a.md"')],
   ])('removes nothing when the manifest is %s', (_, damage) => {
     const { run, remove, manifest, exists } = bundle(FILES);
@@ -519,12 +522,62 @@ describe('exports of two inputs into the same directory', () => {
     expect(exists('y/out/c.md')).toBe(true);
   });
 
-  it('takes a renamed input directory for another input', () => {
+  it('keeps and names the files of an input directory that is gone', () => {
     const { run, remove, path, exists } = bundle(FILES);
-    run('in');
+    run();
     renameSync(path('in'), path('new'));
     remove('new/sub/b.crv');
-    expect(run('new')).toEqual([]);
+    const reason = 'its input directory ../in is gone';
+    for (let i = 0; i < 2; i += 1) {
+      const { removed, kept } = exportBundle(path('new'), path('out'));
+      expect([removed, kept]).toEqual([[], [{ file: 'assets/p.png', reason }, { file: 'sub/b.md', reason }]]);
+    }
     expect(exists('out/sub/b.md')).toBe(true);
+    remove('out/sub/b.md', 'out/assets/p.png');
+    expect(exportBundle(path('new'), path('out')).kept).toEqual([]);
+  });
+
+  it('keeps the documents of both inputs after they swapped names', () => {
+    const { run, path, exists } = bundle(TWO);
+    run('in');
+    run('other');
+    renameSync(path('in'), path('swap'));
+    renameSync(path('other'), path('in'));
+    renameSync(path('swap'), path('other'));
+    expect(run('in')).toEqual([]);
+    expect(['a.md', 'sub/b.md', 'assets/p.png', 'c.md', 'sub/d.md', 'assets/q.png'].filter((file) => !exists(`out/${file}`))).toEqual([]);
+    expect([run('other'), run('in')]).toEqual([[], []]);
+  });
+
+  describe('when one of them has more includes than Carve expands', () => {
+    const FULL = '{{ filler.inc }}\n\n'.repeat(1000);
+    const SHARED = { 'a/p.crv': 'P\n', 'a/x.crv': 'X\n', 'b/filler.inc': 'F\n', 'b/use.crv': `${FULL}{{ out/p.md }}\n` };
+
+    it('keeps the files of the other one until all includes are known', () => {
+      const { run, write, remove, path, exists } = bundle(SHARED);
+      run('a', 'b/out');
+      run('b', 'b/out');
+      remove('a/p.crv');
+      for (let i = 0; i < 2; i += 1) {
+        const { removed, kept } = exportBundle(path('a'), path('b/out'));
+        expect([removed, kept]).toEqual([[], [{ file: 'p.md', reason: expect.stringContaining('/use.crv has an include') }]]);
+      }
+      expect(exists('b/out/p.md')).toBe(true);
+      write('b/use.crv', 'U\n');
+      expect(run('b', 'b/out')).toEqual([]);
+      expect(run('a', 'b/out')).toEqual(['p.md']);
+    });
+
+    it('still keeps them after an export that found no document', () => {
+      const { run, remove, path, exists } = bundle(SHARED);
+      run('a', 'b/out');
+      run('b', 'b/out');
+      renameSync(path('b/use.crv'), path('b/use.txt'));
+      run('b', 'b/out');
+      renameSync(path('b/use.txt'), path('b/use.crv'));
+      remove('a/p.crv');
+      expect(run('a', 'b/out')).toEqual([]);
+      expect(exists('b/out/p.md')).toBe(true);
+    });
   });
 });
